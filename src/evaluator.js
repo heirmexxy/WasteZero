@@ -101,7 +101,7 @@ export async function runEvaluation(ctx, { tenant, rule, mode, body, primary, ca
   const candidateCostUsd = estimateCost(candidate.model || rule.target, candidate.usage, config.modelRates);
   ctx.budget.add(tenant.id, spend);
   await ctx.rules.recordEval(rule.id, mode, { passed: verdict.passed, evalSpendUsd: spend, referenceCostUsd, candidateCostUsd });
-  if (tenant.policy.keepTestSamples) {
+  if (tenant.policy.keepTestSamples && !tenant.policy.residency?.noContentStorage) {
     // Only with the customer's opt-in: a few example pairs to show side by side in the dashboard.
     const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === "user");
     const ask = typeof lastUser?.content === "string" ? lastUser.content : JSON.stringify(lastUser?.content ?? "");

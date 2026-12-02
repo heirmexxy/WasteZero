@@ -4,6 +4,7 @@ import { sanitizeTaskId, sanitizeTaskType } from "./receipts.js";
 import { allowedBy } from "./tenants.js";
 import { resolveProvider } from "./providers.js";
 import { spanFields, toolFields } from "./traces.js";
+import { regionOf, inRegion, regionalAlternative } from "./residency.js";
 
 /**
  * Checks every request gets before it leaves for a provider (after budgets):
@@ -21,7 +22,23 @@ export function shieldRequest(ctx, tenant, req, body) {
   if (!allowedBy(tenant.policy, provider?.name, body.model)) {
     return { status: 403, code: "model_not_allowed", message: `Your company's policy doesn't allow ${body.model}${provider ? ` (${provider.name})` : ""} through WasteZero. Allowed: ${[...(tenant.policy.allowedProviders || []), ...(tenant.policy.allowedModels || [])].join(", ")}.` };
   }
-  req.wzAllowed = (model) => allowedBy(tenant.policy, resolveProvider(ctx.config, { model, header: req.headers["x-wastezero-provider"] }).provider?.name, model);
+  // Data residency: stay on endpoints in the company's region, switching to the provider's regional endpoint if there is one.
+  const region = regionOf(tenant.policy);
+  if (region !== "any") {
+    let p = provider;
+    if (p && !inRegion(tenant.policy, p) && !req.headers["x-wastezero-provider"]) {
+      const alt = regionalAlternative(ctx.config, p, region);
+      if (alt) { req.headers["x-wastezero-provider"] = alt.name; p = alt; }
+    }
+    if (!ctx.config.offers?.[body.model] && body.model !== "wz/auto" && !inRegion(tenant.policy, p)) {
+      return { status: 403, code: "residency_blocked", message: `Your company keeps AI processing in the ${region.toUpperCase()} region, and ${p ? `${p.name}${p.region ? ` processes in ${p.region.toUpperCase()}` : " has no declared region"}` : "this provider is unknown"}. Use a model from a provider with an ${region.toUpperCase()} endpoint.` };
+    }
+    extra.residency = region;
+  }
+  req.wzAllowed = (model, providerName = null) => {
+    const p = providerName ? ctx.config.providers[providerName] : resolveProvider(ctx.config, { model, header: req.headers["x-wastezero-provider"] }).provider;
+    return allowedBy(tenant.policy, p?.name, model) && inRegion(tenant.policy, p);
+  };
   const tripped = breakerGate(ctx, tenant, req, body);
   if (req.wzSession) { extra.sessionKey = req.wzSession.key; extra.sessionLabel = req.wzSession.label; }
   if (tripped) return { status: tripped.status, code: "session_paused", message: tripped.message };

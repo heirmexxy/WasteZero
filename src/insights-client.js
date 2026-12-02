@@ -33,11 +33,22 @@
       if (types.length) html += table(types, [["Found", (x) => esc(x.t.replace(/_/g, " "))], ["Kind", (x) => (x.kind === "secrets" ? '<span class="tag warn">secret</span>' : x.kind === "injection" ? '<span class="tag bad">prompt injection</span>' : '<span class="tag grey">personal data</span>')], ["Count", (x) => x.count]]);
       if (fw.top.length) html += '<h3>Where it comes from</h3>' + table(fw.top, [["Person or feature", (x) => esc(x.who)], ["Requests", (x) => x.requests]]);
       html += '<p class="small"><a href="/app/api/security.csv?period=' + period + '">Download the compliance report (CSV)</a> for your auditors.</p>';
+      const rs = r.residency;
+      if (rs) {
+        const RN = { eu: "EU", us: "US", cn: "China", unknown: "not declared" };
+        html += '<h2>Data residency</h2><div class="card"><p class="small muted">Keep AI processing in one region. Requests are moved to a provider\u2019s endpoint in that region when one is set up (for example OpenAI\u2019s EU endpoint), and refused otherwise. Cheaper-model routing and failover never leave the region.</p>' +
+          '<div class="grid"><div><label>Region</label><select id="rsR">' + opt("any", rs.settings.region, "Any region") + opt("eu", rs.settings.region, "EU only") + opt("us", rs.settings.region, "US only") + '</select></div>' +
+          '<div><label class="check" style="margin-top:26px"><input type="checkbox" id="rsN"' + (rs.settings.noContentStorage ? " checked" : "") + '> Keep no prompts or answers at all</label><p class="tiny muted" style="margin:2px 0 0">Switches off answer reuse, half-price deferred jobs and kept test samples. WasteZero then holds only usage numbers.</p></div></div>' +
+          '<button class="btn sm" id="saveRs" style="margin-top:10px">Save</button>' +
+          (rs.total ? '<p class="small" style="margin-top:14px">This month: ' + Object.entries(rs.byRegion).map(([k, v]) => '<strong>' + Math.round((v / rs.total) * 100) + '%</strong> ' + esc(RN[k] || k)).join(" · ") + (rs.inRegionPct != null ? ' <span class="tag ' + (rs.inRegionPct === 100 ? "" : "warn") + '">' + rs.inRegionPct + '% in region</span>' : "") + '</p>' : "") +
+          '<details style="margin-top:8px"><summary class="small">Where each provider processes</summary>' + table(rs.providers, [["Provider", (x) => esc(x.name)], ["Region", (x) => esc(RN[x.region] || x.region || "not declared")]]) + '</details></div>';
+      }
       view.innerHTML = html;
       const $ = (s) => view.querySelector(s);
       const save = (body) => api("/settings", { method: "PATCH", body: JSON.stringify(body) }).then(render).catch((e) => alert(e.message));
       $("#saveBr").onclick = () => save({ breaker: { action: $("#brAction").value, usdPer10Min: Number($("#brUsd").value), repeatLimit: Number($("#brRep").value), pauseMinutes: Number($("#brMin").value) } });
       $("#saveFw").onclick = () => save({ firewall: { secrets: $("#fwS").value, pii: $("#fwP").value, injection: $("#fwI").value } });
+      if ($("#saveRs")) $("#saveRs").onclick = () => save({ residency: { region: $("#rsR").value, noContentStorage: $("#rsN").checked } });
       view.querySelectorAll("[data-resume]").forEach((b) => (b.onclick = () => api("/security/resume", { method: "POST", body: JSON.stringify({ key: b.dataset.resume }) }).then(render).catch((e) => alert(e.message))));
     }
     await render();

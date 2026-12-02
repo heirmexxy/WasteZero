@@ -11,20 +11,23 @@
  *   4. DEFAULT_PROVIDER
  */
 export const BUILT_IN = {
-  openai: { format: "openai", baseUrl: "https://api.openai.com/v1", keyEnv: "OPENAI_API_KEY", baseEnv: "OPENAI_BASE_URL",
+  openai: { format: "openai", baseUrl: "https://api.openai.com/v1", keyEnv: "OPENAI_API_KEY", baseEnv: "OPENAI_BASE_URL", region: "us",
     match: ["gpt-", "chatgpt-", "o1", "o3", "o4", "ft:gpt", "codex-"] },
-  anthropic: { format: "anthropic", baseUrl: "https://api.anthropic.com", keyEnv: "ANTHROPIC_API_KEY", baseEnv: "ANTHROPIC_BASE_URL",
+  // OpenAI's European data-residency endpoint. Needs a key from an OpenAI project created with EU residency.
+  "openai-eu": { format: "openai", baseUrl: "https://eu.api.openai.com/v1", keyEnv: "OPENAI_EU_API_KEY", baseEnv: "OPENAI_EU_BASE_URL", region: "eu", family: "openai",
+    match: [] },
+  anthropic: { format: "anthropic", baseUrl: "https://api.anthropic.com", keyEnv: "ANTHROPIC_API_KEY", baseEnv: "ANTHROPIC_BASE_URL", region: "us",
     match: ["claude-"],
     // Anthropic bills cache reads at 0.1x and 5-minute cache writes at 1.25x the input price.
     // Used only when MODEL_RATES_JSON gives no cachedInput / cacheWriteInput for a model.
     pricing: { cacheRead: 0.1, cacheWrite: 1.25 } },
-  gemini: { format: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", keyEnv: "GEMINI_API_KEY", baseEnv: "GEMINI_BASE_URL",
+  gemini: { format: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", keyEnv: "GEMINI_API_KEY", baseEnv: "GEMINI_BASE_URL", region: "us",
     match: ["gemini-", "gemma-"] },
-  moonshot: { format: "openai", baseUrl: "https://api.moonshot.ai/v1", keyEnv: "MOONSHOT_API_KEY", baseEnv: "MOONSHOT_BASE_URL",
+  moonshot: { format: "openai", baseUrl: "https://api.moonshot.ai/v1", keyEnv: "MOONSHOT_API_KEY", baseEnv: "MOONSHOT_BASE_URL", region: "cn",
     match: ["kimi-", "moonshot-"] },
-  deepseek: { format: "openai", baseUrl: "https://api.deepseek.com", keyEnv: "DEEPSEEK_API_KEY", baseEnv: "DEEPSEEK_BASE_URL",
+  deepseek: { format: "openai", baseUrl: "https://api.deepseek.com", keyEnv: "DEEPSEEK_API_KEY", baseEnv: "DEEPSEEK_BASE_URL", region: "cn",
     match: ["deepseek-"] },
-  openrouter: { format: "openai", baseUrl: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", baseEnv: "OPENROUTER_BASE_URL",
+  openrouter: { format: "openai", baseUrl: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", baseEnv: "OPENROUTER_BASE_URL", region: "us",
     match: [] }
 };
 
@@ -48,7 +51,10 @@ export function loadProviders(env) {
       openaiBaseUrl: p.format === "anthropic" ? `${baseUrl}/v1` : baseUrl,
       serverKey: (p.keyEnv && env[p.keyEnv]) || p.apiKey || "",
       match: (p.match || []).map((m) => String(m).toLowerCase()),
-      pricing: p.pricing || {}
+      pricing: p.pricing || {},
+      // Where the endpoint processes requests (for data residency); null = not declared.
+      region: p.region ? String(p.region).toLowerCase() : null,
+      family: p.family || name
     };
   }
   const defaultProvider = env.DEFAULT_PROVIDER || "openai";

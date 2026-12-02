@@ -21,6 +21,7 @@ import { Prospects, runProspecting, importDomains, draftEmail } from "./prospect
 import { handlePublic, PUBLIC_PATHS } from "./public.js";
 import { SpendMeter, LoopDetector, checkRequest, meterAndCheck } from "./guard.js";
 import { toolCallsOf, buildTrace } from "./traces.js";
+import { regionOf, inRegion, noContentStorage } from "./residency.js";
 import { WalletLedger, walletGate, walletCharge, autoModelFor, walletView, credit, walletOf } from "./wallet.js";
 import { teamsGate, storedProviderKeys } from "./teams.js";
 import { shieldRequest } from "./shield.js";
@@ -458,6 +459,8 @@ async function handleDeferred(ctx, req, res, tenant, format) {
   const { provider, error } = resolveProvider(ctx.config, { model: body.model, header: req.headers["x-wastezero-provider"] });
   if (error) return err(400, error);
   if (format === "anthropic" && provider.format !== "anthropic") return err(400, `${body.model} is not an Anthropic model: use /v1/deferred/chat/completions`);
+  if (noContentStorage(tenant.policy)) return err(403, "Deferred jobs keep the request until the provider's batch runs, and your company has switched off content storage. Send it as a normal request instead.");
+  if (!inRegion(tenant.policy, provider)) return err(403, `Your company keeps AI processing in the ${regionOf(tenant.policy).toUpperCase()} region, and ${provider.name} isn't declared there.`);
   const teamBlock = teamsGate(ctx, tenant, req, body);
   if (teamBlock) return err(teamBlock.status, teamBlock.message);
   const fw = firewall(body, tenant.policy);
@@ -520,6 +523,7 @@ async function handleChat(ctx, req, res, tenant) {
   }
   const decision = protectGrader(tenant, req, keepRoutingOnProvider(ctx, plan({ tenant, body, tag, rules: ctx.rules, evalBudgetLeftUsd: ctx.budget.left(tenant), random: ctx.random }), provider, req));
 
+  if (noContentStorage(tenant.policy)) decision.cacheRule = null;     // the company keeps no content, even briefly
   // Reuse a stored answer to an identical request.
   if (decision.cacheRule) {
     const hit = ctx.cache.get(tenant.id, fp);
@@ -584,8 +588,11 @@ async function handleChat(ctx, req, res, tenant) {
  */
 async function handleOffer(ctx, req, res, tenant, body, receivedAt) {
   const { config } = ctx;
-  const offers = rankOffers(config, body.model, { customerKeys: customerKeysFrom(req), health: ctx.health, prefer: ctx.creditBias?.get(tenant.id) });
-  if (!offers.length) return oaiError(res, 503, "no_provider_key", `No key for any provider of ${body.model}: send X-Upstream-Keys with your keys, e.g. {"groq":"gsk_..."}`);
+  const offers = rankOffers(config, body.model, { customerKeys: customerKeysFrom(req), health: ctx.health, prefer: ctx.creditBias?.get(tenant.id) })
+    .filter((o) => !req.wzAllowed || req.wzAllowed(o.model, o.provider.name));     // company allowlist and data residency
+  if (!offers.length) return regionOf(tenant.policy) !== "any" || tenant.policy.allowedProviders?.length || tenant.policy.allowedModels?.length
+    ? oaiError(res, 403, "no_allowed_provider", `None of the providers behind ${body.model} is allowed by your company's policy${regionOf(tenant.policy) !== "any" ? ` (data residency: ${regionOf(tenant.policy).toUpperCase()})` : ""}.`)
+    : oaiError(res, 503, "no_provider_key", `No key for any provider of ${body.model}: send X-Upstream-Keys with your keys, e.g. {"groq":"gsk_..."}`);
   const tag = sanitizeTag(req.headers["x-wastezero-tag"]);
   const rawUser = req.headers["x-wastezero-user"] || (typeof body.user === "string" ? body.user : "");
   const endUser = rawUser ? sha256(`${tenant.id}:${rawUser}`).slice(0, 16) : null;
@@ -795,6 +802,7 @@ async function handleMessages(ctx, req, res, tenant) {
     return;
   }
   const decision = keepRoutingOnProvider(ctx, plan({ tenant, body, tag, rules: ctx.rules, evalBudgetLeftUsd: ctx.budget.left(tenant), random: ctx.random }), provider, req);
+  if (noContentStorage(tenant.policy)) decision.cacheRule = null;
 
   if (decision.cacheRule) {
     const hit = ctx.cache.get(tenant.id, fp);

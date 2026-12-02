@@ -132,6 +132,9 @@ curl ${base}/v1/unit-economics?days=30 -H "Authorization: Bearer wz_..."</pre>
 curl ${base}/v1/tasks/run-1842/trace -H "Authorization: Bearer wz_..."
 curl ${base}/v1/runs?days=7 -H "Authorization: Bearer wz_..."</pre>
 <p class="small muted">Only tool names and counts are kept, never their arguments or results. Runs are under <em>Agent runs</em> in the dashboard.</p>
+<h2 id="residency">Data residency</h2>
+<p>Set a region under <em>Security</em> (EU or US). Requests then go only to provider endpoints declared in that region. A call to OpenAI is moved to OpenAI's EU endpoint automatically when the server has an EU-residency key (<code>OPENAI_EU_API_KEY</code>); calls to providers with no endpoint in the region get <code>403 residency_blocked</code>. Cheaper-model routing, quality tests and managed-model failover stay in the region too. For your own regional endpoints (Azure OpenAI, Bedrock, Vertex), declare them with <code>"region"</code> in <code>PROVIDERS_JSON</code>.</p>
+<p>Tick <em>Keep no prompts or answers at all</em> to switch off answer reuse, half-price deferred jobs and kept test samples: WasteZero then holds only usage numbers (model, tokens, cost, timing). Each request's region is recorded, and the Security tab shows what share of the month's traffic stayed in region.</p>
 <h2>Company allowlists</h2>
 <p>Set <code>allowedProviders</code> and <code>allowedModels</code> (with <code>*</code> wildcards, e.g. <code>claude-*</code>) in your settings. Requests for anything else are refused, and WasteZero never routes to a model outside the list.</p>
 <h2 id="managed">One API, every model: managed models and the prepaid wallet</h2>

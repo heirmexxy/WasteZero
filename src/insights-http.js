@@ -9,6 +9,7 @@ import { economics } from "./economics.js";
 import { benchmarks, demoBenchmarks } from "./benchmarks.js";
 import { normalizePolicy } from "./tenants.js";
 import { listRuns, buildTrace } from "./traces.js";
+import { residencyReport } from "./residency.js";
 import { unitEconomics, outcomesFor, sealedReceipts, verifyReceipt, verifyChain, receiptsCsv, tasksFrom, buildReceipt } from "./receipts.js";
 import { signToken, verifyToken } from "./tokens.js";
 import { receiptHtml } from "./receipt-view.js";
@@ -24,7 +25,8 @@ export async function handleInsightsApi(ctx, req, res, tenant, api, url, { json,
   if (!isPeriod(period)) return json(res, 400, { error: "period must be YYYY-MM" });
 
   if (m === "GET" && api === "/security") {
-    return json(res, 200, { firewall: firewallReport(await ctx.events.all(), tenant, period), breaker: tenant.policy.breaker, paused: ctx.breaker.paused(tenant.id) });
+    const events = await ctx.events.all();
+    return json(res, 200, { firewall: firewallReport(events, tenant, period), breaker: tenant.policy.breaker, paused: ctx.breaker.paused(tenant.id), residency: residencyReport(ctx.config, tenant, events, period) });
   }
   if (m === "GET" && api === "/security.csv") {
     res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="wastezero-security-${period}.csv"` });

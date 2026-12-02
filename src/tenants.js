@@ -47,13 +47,14 @@ export const DEFAULT_POLICY = Object.freeze({
   seatPlans: null,              // null = WasteZero's default list of subscription seats to compare against
   credits: [],                  // prepaid provider credits: [{ id, provider, amountUsd, startAt, expiresAt }]
   allowedProviders: [],         // empty = any provider; otherwise only these (e.g. ["anthropic","openai"])
-  allowedModels: []             // empty = any model; otherwise only these, "*" wildcards allowed (e.g. ["claude-*","gpt-4o-mini"])
+  allowedModels: [],            // empty = any model; otherwise only these, "*" wildcards allowed (e.g. ["claude-*","gpt-4o-mini"])
+  residency: { region: "any", noContentStorage: false }   // region: any | eu | us; noContentStorage: no answer reuse, deferred jobs or kept samples
 });
 
 /** Fields a customer may change themselves through /v1/wastezero/settings. Commercial terms are not among them. */
 export const CUSTOMER_EDITABLE = ["allowedOptimizations", "autoShadow", "autoPromote", "minQuality", "cacheTags", "cacheNondeterministic",
   "budgets", "budgetAction", "loopBreaker", "spikeAlert", "alertEmail", "alertWebhookUrl", "keepTestSamples", "storeEndUserIds", "planPrices",
-  "breaker", "firewall", "marginAlertPct", "shareBenchmarks", "seatPlans", "credits", "allowedProviders", "allowedModels"];
+  "breaker", "firewall", "marginAlertPct", "shareBenchmarks", "seatPlans", "credits", "allowedProviders", "allowedModels", "residency"];
 
 const num = (v, min, max, name) => {
   if (!Number.isFinite(v) || v < min || v > max) throw new Error(`${name} must be between ${min} and ${max}`);
@@ -90,6 +91,9 @@ function normalizeSafety(policy, base) {
   const fw = { ...DEFAULT_POLICY.firewall, ...base.firewall, ...(policy.firewall || {}) };
   policy.firewall = { secrets: oneOf(fw.secrets, ["off", "monitor", "mask", "block"], "firewall.secrets"), pii: oneOf(fw.pii, ["off", "monitor", "mask", "block"], "firewall.pii"),
     injection: oneOf(fw.injection ?? "monitor", ["off", "monitor", "block_tools", "block"], "firewall.injection") };
+  const rs = { ...DEFAULT_POLICY.residency, ...base.residency, ...(policy.residency || {}) };
+  policy.residency = { region: oneOf(String(rs.region).toLowerCase(), ["any", "eu", "us"], "residency.region"), noContentStorage: rs.noContentStorage };
+  if (typeof policy.residency.noContentStorage !== "boolean") throw new Error("residency.noContentStorage must be true or false");
   policy.marginAlertPct = num(policy.marginAlertPct ?? 30, 1, 1000, "marginAlertPct");
   if (typeof policy.shareBenchmarks !== "boolean") throw new Error("shareBenchmarks must be true or false");
   if (policy.seatPlans != null) {
