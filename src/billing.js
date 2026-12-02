@@ -17,7 +17,7 @@ export function computeInvoice({ events, tenant, period, usage = null }) {
   for (const e of rows) {
     actualCostUsd += e.actualCostUsd ?? 0;
     baselineCostUsd += e.baselineCostUsd ?? e.actualCostUsd ?? 0;
-    if (e.keySource === "wastezero") wzKeyCostUsd += e.actualCostUsd ?? 0;
+    if (e.keySource === "wastezero" && !e.walletUsd) wzKeyCostUsd += e.actualCostUsd ?? 0;   // prepaid usage was already paid from the wallet
     if (e.personId) seatSet.add(e.personId);
     if (!e.optimization) continue;
     optimizedCalls++;

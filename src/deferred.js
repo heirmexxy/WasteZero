@@ -202,6 +202,7 @@ async function finish(ctx, job, data, discount) {
     baselineCostUsd: full, actualCostUsd: actual, savingsUsd: full - actual, optimization: discount ? "batch" : null,
     ...(job.personId ? { personId: job.personId } : {}), ...(job.teamId ? { teamId: job.teamId } : {}), ...(job.firewall ? { firewall: job.firewall } : {})
   };
+  try { const { walletCharge } = await import("./wallet.js"); const t = ctx.tenants.get(job.tenantId); if (t) walletCharge(ctx, t, event); } catch { /* best effort */ }
   await ctx.events.add(event);
   try { const { meterAndCheck } = await import("./guard.js"); meterAndCheck(ctx, event); } catch { /* metering is best effort here */ }
   job.key = null;                                            // the customer's key is not kept after use

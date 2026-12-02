@@ -124,6 +124,18 @@ curl ${base}/v1/unit-economics?days=30 -H "Authorization: Bearer wz_..."</pre>
 <p class="small muted">Send up to 1,000 outcomes at once as <code>{"outcomes":[...]}</code>. Tasks without an outcome are sealed after a day without new calls. Receipts never contain prompts or answers.</p>
 <h2>Company allowlists</h2>
 <p>Set <code>allowedProviders</code> and <code>allowedModels</code> (with <code>*</code> wildcards, e.g. <code>claude-*</code>) in your settings. Requests for anything else are refused, and WasteZero never routes to a model outside the list.</p>
+<h2 id="managed">One API, every model: managed models and the prepaid wallet</h2>
+<p>Don't want a contract and a key with every AI provider? Call WasteZero's managed models with only your WasteZero key. Each request goes to the cheapest healthy provider that serves that tier, and fails over on its own if one is down.</p>
+<table>
+<tr><th>Model</th><th>Use it for</th></tr>
+<tr><td><code>wz/fast</code></td><td>Quick, low-cost answers: classification, extraction, short replies</td></tr>
+<tr><td><code>wz/balanced</code></td><td>Everyday work: support answers, summaries, drafting, most agents</td></tr>
+<tr><td><code>wz/best</code></td><td>Hard reasoning and long, careful outputs</td></tr>
+<tr><td><code>wz/auto</code></td><td>The model you chose for that feature (<code>X-WasteZero-Tag</code>) under <em>Wallet &amp; models</em>; otherwise <code>wz/balanced</code></td></tr>
+</table>
+<pre>curl ${base}/v1/chat/completions -H "Authorization: Bearer wz_..." -H "Content-Type: application/json" \
+  -H "X-WasteZero-Tag: support-chat" -d '{"model":"wz/auto","messages":[{"role":"user","content":"Hi"}]}'</pre>
+<p>Usage on WasteZero's provider accounts is paid from a prepaid balance: top up by card in the dashboard, and each request is deducted at the provider's list price plus a small, published margin. Turn on auto top-up to refill below a level you choose. At $0, such requests get a <code>402 wallet_empty</code> reply until you top up; requests that carry your own provider key are never charged or blocked. Usage paid from the balance never appears again on your monthly invoice.</p>
 <h2 id="deferred">Work that can wait: half price</h2>
 <p>Evaluations, reports, backfills and bulk jobs don't need an answer in seconds. Send them to the deferred endpoints and WasteZero runs them through the provider's batch service (Anthropic and OpenAI) at about half the price. Results usually come back within minutes, and always within 24 hours.</p>
 <pre>curl ${base}/v1/deferred/chat/completions \

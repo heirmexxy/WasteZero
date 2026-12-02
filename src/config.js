@@ -1,5 +1,6 @@
 import { loadProviders } from "./providers.js";
-import { loadOffers } from "./offers.js";
+import { loadOffers, MANAGED_MODELS } from "./offers.js";
+import { DEFAULT_RATES } from "./pricing.js";
 
 function number(env, name, fallback, { min = 0, max = Infinity, integer = true } = {}) {
   const raw = env[name];
@@ -42,7 +43,8 @@ function validateDowngrades(map, rates) {
 }
 
 export function loadConfig(env = process.env) {
-  const modelRates = validateRates(json(env, "MODEL_RATES_JSON", {}));
+  // Built-in list prices, overridden and extended by MODEL_RATES_JSON.
+  const modelRates = validateRates({ ...(env.BUILTIN_RATES === "false" ? {} : DEFAULT_RATES), ...json(env, "MODEL_RATES_JSON", {}) });
   const { providers, defaultProvider } = loadProviders(env);
   const config = {
     host: env.HOST || "127.0.0.1",
@@ -52,7 +54,8 @@ export function loadConfig(env = process.env) {
     bootstrapTenantKey: env.WASTEZERO_API_KEY || "",
     providers,
     defaultProvider,
-    offers: loadOffers(env, providers),
+    // WasteZero managed models (wz/fast, wz/balanced, wz/best) plus any MODEL_OFFERS_JSON aliases.
+    offers: { ...(env.MANAGED_MODELS === "false" ? {} : MANAGED_MODELS), ...loadOffers(env, providers) },
     // WasteZero's own key on the default provider (quality grading, prospecting).
     upstreamKey: providers[defaultProvider].serverKey,
     upstreamBaseUrl: providers[defaultProvider].openaiBaseUrl,

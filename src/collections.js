@@ -94,6 +94,11 @@ export async function applyPaymentEvent(ctx, event) {
     if (tenant) await note(ctx, { level: "info", tenantId: tenant.id, action: "card_saved", message: `${tenant.name} saved a ${event.billing.cardBrand || "card"} ending ${event.billing.cardLast4 || "????"}` });
     return;
   }
+  if (event.type === "wallet_topup_succeeded" || event.type === "wallet_topup_failed") {
+    const { settlePendingTopUp } = await import("./wallet.js");
+    await settlePendingTopUp(ctx, event);
+    return;
+  }
   if (event.type !== "payment_succeeded" && event.type !== "payment_failed") return;
   const invoice = latestInvoices(await ctx.invoices.all()).find((i) => i.id === event.invoiceId);
   if (!invoice || invoice.status === "paid") return;

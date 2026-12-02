@@ -20,6 +20,7 @@ import { collect, cardSetupUrl } from "./collections.js";
 import { Prospects, runProspecting, importDomains, draftEmail } from "./prospecting.js";
 import { handlePublic, PUBLIC_PATHS } from "./public.js";
 import { SpendMeter, LoopDetector, checkRequest, meterAndCheck } from "./guard.js";
+import { WalletLedger, walletGate, walletCharge, autoModelFor, walletView, credit, walletOf } from "./wallet.js";
 import { teamsGate, storedProviderKeys } from "./teams.js";
 import { shieldRequest } from "./shield.js";
 import { firewall, firewallRecord } from "./firewall.js";
@@ -132,7 +133,8 @@ export async function createApp(config, { fetch: fetchImpl = globalThis.fetch, l
     health: new ProviderHealth(),
     breaker: new Breaker(),
     deferred: new DeferredJobs(file("deferred.json")),
-    receipts: new ReceiptStore(file("outcomes.jsonl"), file("receipts.jsonl"))
+    receipts: new ReceiptStore(file("outcomes.jsonl"), file("receipts.jsonl")),
+    wallet: new WalletLedger(file("wallet.jsonl"))
   };
   ctx.settings = new Settings(file("settings.json"), config);
   await ctx.tenants.init();
@@ -379,6 +381,7 @@ async function record(ctx, event, { metered = false } = {}) {
   if (!metered) {
     try { meterAndCheck(ctx, event); } catch (error) { ctx.log.error("spend check failed:", error.message); }
   }
+  try { const t = ctx.tenants.get(event.tenantId); if (t) walletCharge(ctx, t, event); } catch (error) { ctx.log.error("wallet charge failed:", error.message); }
   try { await ctx.events.add(event); }
   catch (error) { ctx.log.error("could not record usage event:", error.message); }
 }
@@ -471,7 +474,10 @@ async function handleChat(ctx, req, res, tenant) {
   if (teamBlock) return oaiError(res, teamBlock.status, teamBlock.code, teamBlock.message);
   const shield = shieldRequest(ctx, tenant, req, body);
   if (shield) return oaiError(res, shield.status, shield.code, shield.message);
+  const empty = walletGate(ctx, tenant, req);
+  if (empty) return oaiError(res, empty.status, empty.code, empty.message);
 
+  if (body.model === "wz/auto") { req.wzAutoFrom = "wz/auto"; body.model = autoModelFor(tenant, sanitizeTag(req.headers["x-wastezero-tag"]), config.offers); }
   if (config.offers[body.model]) return handleOffer(ctx, req, res, tenant, body, receivedAt);
 
   const { provider, error: providerError } = resolveProvider(config, { model: body.model, header: req.headers["x-wastezero-provider"] });
@@ -573,7 +579,7 @@ async function handleOffer(ctx, req, res, tenant, body, receivedAt) {
   const endUser = rawUser ? sha256(`${tenant.id}:${rawUser}`).slice(0, 16) : null;
   const fp = fingerprint(body);
   const base = {
-    timestamp: new Date().toISOString(), tenantId: tenant.id, format: "openai", tag, endUser, requestedModel: body.model,
+    timestamp: new Date().toISOString(), tenantId: tenant.id, format: "openai", tag, endUser, requestedModel: body.model, ...(req.wzAutoFrom ? { autoFrom: req.wzAutoFrom } : {}),
     endUserLabel: tenant.policy.storeEndUserIds && rawUser ? String(rawUser).slice(0, 64) : null, plan: sanitizeTag(req.headers["x-wastezero-plan"]),
     ...(req.wzTeam || {}), fingerprint: fp, deterministic: isDeterministic(body), stream: body.stream === true, maxTokens: Number(body.max_completion_tokens ?? body.max_tokens) || null
   };
@@ -744,6 +750,8 @@ async function handleMessages(ctx, req, res, tenant) {
   if (teamBlock) return anthropicError(res, teamBlock.status, teamBlock.message);
   const shield = shieldRequest(ctx, tenant, req, body);
   if (shield) return anthropicError(res, shield.status, shield.message);
+  const emptyWallet = walletGate(ctx, tenant, req);
+  if (emptyWallet) return anthropicError(res, emptyWallet.status, emptyWallet.message);
 
   const header = req.headers["x-wastezero-provider"];
   let { provider, error: providerError } = resolveProvider(config, { model: body.model, header });
@@ -1012,6 +1020,21 @@ async function handleAdmin(ctx, req, res, url) {
       await note(ctx, { actor: "admin", level: "info", tenantId: updated.id, action: "tenant_updated", message: `Updated: ${Object.keys(b).join(", ")}` });
       return send(res, 200, { tenant: updated });
     } catch (error) { throw error.status ? error : httpError(400, error.message); }
+  }
+  match = p.match(/^\/admin\/tenants\/([\w-]+)\/wallet$/);
+  if (match) {
+    const t = tenantOr404(match[1]);
+    if (m === "GET") return send(res, 200, await walletView(ctx, t, await ctx.events.all()));
+    if (m === "POST") {
+      const b = await body();
+      const amount = Math.round(Number(b.amountUsd) * 100) / 100;
+      const reason = String(b.reason || "").trim().slice(0, 200);
+      if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 100000) throw httpError(400, "amountUsd must be a non-zero number up to 100000 (negative to remove)");
+      if (!reason) throw httpError(400, "A reason is required for every wallet adjustment");
+      const entry = await credit(ctx, t, amount, { type: b.type === "refund" ? "refund" : "adjustment", by: "admin", note: reason });
+      if (typeof b.enabled === "boolean") { walletOf(t).enabled = b.enabled; await ctx.tenants.doc.save(); }
+      return send(res, 200, { entry, balanceUsd: walletOf(t).balanceUsd });
+    }
   }
   match = p.match(/^\/admin\/tenants\/([\w-]+)\/(pause|resume)$/);
   if (m === "POST" && match) {

@@ -8,6 +8,24 @@ import { resolveRate } from "./pricing.js";
  * MODEL_OFFERS_JSON: { "llama-3.3-70b": [ { "provider": "groq", "model": "llama-3.3-70b-versatile" }, ... ] }
  * The first offer listed is the reference price; savings are measured against it.
  */
+/**
+ * WasteZero managed models: ask for the need, not the vendor. Each name lists models that can
+ * serve it, tried cheapest-healthy first, with automatic failover. Served on WasteZero's own
+ * provider accounts (paid from the prepaid wallet) unless the request brings its own keys.
+ * Only OpenAI-format providers (Claude via OpenRouter).
+ */
+export const MANAGED_MODELS = {
+  "wz/fast": [{ provider: "openai", model: "gpt-4o-mini" }, { provider: "gemini", model: "gemini-2.5-flash" }, { provider: "deepseek", model: "deepseek-chat" }],
+  "wz/balanced": [{ provider: "openai", model: "gpt-4.1" }, { provider: "gemini", model: "gemini-2.5-pro" }, { provider: "openrouter", model: "anthropic/claude-sonnet-4.5" }],
+  "wz/best": [{ provider: "openai", model: "gpt-5" }, { provider: "gemini", model: "gemini-2.5-pro" }, { provider: "openrouter", model: "anthropic/claude-sonnet-4.5" }]
+};
+export const MANAGED_INFO = {
+  "wz/fast": "Quick, low-cost answers: classification, extraction, short replies.",
+  "wz/balanced": "Everyday work: support answers, summaries, drafting, most agents.",
+  "wz/best": "Hard reasoning and long, careful outputs.",
+  "wz/auto": "WasteZero picks per feature, from the mapping you set (default: wz/balanced)."
+};
+
 export function loadOffers(env, providers) {
   if (!env.MODEL_OFFERS_JSON) return {};
   let offers;

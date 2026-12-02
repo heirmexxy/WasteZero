@@ -121,7 +121,7 @@ footer.site .base{max-width:1120px;margin:0 auto;padding:0 24px 28px;font-size:1
 .steps-list{counter-reset:s;list-style:none;padding:0;margin:0}.steps-list li{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.steps-list li:last-child{border:0}
 .steps-list .n{flex:none;width:26px;height:26px;border-radius:99px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;background:var(--soft);color:var(--muted)}
 .steps-list li.done .n{background:var(--accent);color:#fff}.steps-list li.now .n{background:var(--ink);color:#fff}
-@media(max-width:900px){.app{grid-template-columns:1fr;gap:12px}.sidenav{position:static;flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:6px;margin:0 -24px;padding-left:24px;padding-right:24px;-webkit-overflow-scrolling:touch}
+@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr);gap:12px}.sidenav{position:static;flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:6px;margin:0 -24px;padding-left:24px;padding-right:24px;-webkit-overflow-scrolling:touch}
 .sidenav .grp{display:none}.sidenav button{width:auto;white-space:nowrap;border:1px solid var(--line);background:#fff;padding:7px 12px}.sidenav button svg{display:none}
 footer.site .in{grid-template-columns:1fr 1fr}}
 @media(max-width:720px){main{padding:14px 18px 64px}header.top .in{padding:10px 18px;flex-wrap:wrap}.menu-toggle{display:block}

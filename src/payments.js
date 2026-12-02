@@ -77,11 +77,11 @@ function stripe(ctx) {
         if (!stripeInvoiceId) {
           const inv = await api("POST", "/invoices", {
             customer: customerId, collection_method: "charge_automatically", auto_advance: "false", currency: b.currency,
-            default_payment_method: paymentMethodId, description: `WasteZero ${invoice.period}`,
-            metadata: { tenant_id: tenant.id, wastezero_invoice: invoice.id }
+            default_payment_method: paymentMethodId, description: invoice.description || `WasteZero ${invoice.period}`,
+            metadata: { tenant_id: tenant.id, wastezero_invoice: invoice.id, purpose: invoice.purpose || "invoice" }
           }, `inv-${invoice.id}`);
           stripeInvoiceId = inv.id;
-          await api("POST", "/invoiceitems", { customer: customerId, invoice: stripeInvoiceId, amount, currency: b.currency, description: `WasteZero ${invoice.period}: ${invoice.feePct}% of verified savings${invoice.baseFeeUsd ? " + base fee" : ""}` }, `item-${invoice.id}`);
+          await api("POST", "/invoiceitems", { customer: customerId, invoice: stripeInvoiceId, amount, currency: b.currency, description: invoice.description || `WasteZero ${invoice.period}: ${invoice.feePct}% of verified savings${invoice.baseFeeUsd ? " + base fee" : ""}` }, `item-${invoice.id}`);
           await api("POST", `/invoices/${stripeInvoiceId}/finalize`, {}, `fin-${invoice.id}`);
         }
         const paid = await api("POST", `/invoices/${stripeInvoiceId}/pay`, {}, `pay-${key}`);
@@ -108,6 +108,7 @@ function stripe(ctx) {
         await api("POST", `/customers/${obj.customer}`, { invoice_settings: { default_payment_method: pm.id } });
         return { type: "card_saved", tenantId: obj.metadata?.tenant_id, billing: { customerId: obj.customer, paymentMethodId: pm.id, cardBrand: pm.card?.brand, cardLast4: pm.card?.last4 } };
       }
+      if (obj.metadata?.purpose === "wallet" && (event.type === "invoice.paid" || event.type === "invoice.payment_failed")) return { type: event.type === "invoice.paid" ? "wallet_topup_succeeded" : "wallet_topup_failed", tenantId: obj.metadata?.tenant_id, ref: obj.metadata?.wastezero_invoice, amountUsd: (obj.amount_paid ?? obj.amount_due ?? 0) / 100, providerRef: obj.id };
       if (event.type === "invoice.paid") return { type: "payment_succeeded", tenantId: obj.metadata?.tenant_id, invoiceId: obj.metadata?.wastezero_invoice, providerRef: obj.id };
       if (event.type === "invoice.payment_failed") return { type: "payment_failed", tenantId: obj.metadata?.tenant_id, invoiceId: obj.metadata?.wastezero_invoice, providerRef: obj.id, error: obj.last_finalization_error?.message || "payment failed" };
       return { type: "ignored", providerType: event.type };
@@ -160,7 +161,7 @@ function paystack(ctx) {
       try {
         const data = await api("POST", "/transaction/charge_authorization", {
           authorization_code: authorizationCode, email, amount: minorUnits(ctx, invoice.totalUsd), currency: b.currency.toUpperCase(),
-          reference: `${invoice.id}-${attempt}`, metadata: { tenant_id: tenant.id, wastezero_invoice: invoice.id, purpose: "invoice" }
+          reference: `${invoice.id}-${attempt}`, metadata: { tenant_id: tenant.id, wastezero_invoice: invoice.id, purpose: invoice.purpose || "invoice" }
         });
         const status = data.status === "success" ? "paid" : data.status === "failed" ? "payment_failed" : "pending";
         return { status, providerRef: data.reference, error: status === "payment_failed" ? data.gateway_response : null };
@@ -180,6 +181,7 @@ function paystack(ctx) {
         try { await api("POST", "/refund", { transaction: d.reference }); } catch (error) { ctx.log.error("setup refund failed:", error.message); }
         return { type: "card_saved", tenantId: meta.tenant_id, billing: { authorizationCode: d.authorization.authorization_code, email: d.customer?.email, cardBrand: d.authorization.brand, cardLast4: d.authorization.last4 } };
       }
+      if (meta.purpose === "wallet" && (event.event === "charge.success" || event.event === "charge.failed")) return { type: event.event === "charge.success" ? "wallet_topup_succeeded" : "wallet_topup_failed", tenantId: meta.tenant_id, ref: meta.wastezero_invoice, providerRef: d.reference };
       if (event.event === "charge.success" && meta.purpose === "invoice") return { type: "payment_succeeded", tenantId: meta.tenant_id, invoiceId: meta.wastezero_invoice, providerRef: d.reference };
       if (event.event === "charge.failed" && meta.purpose === "invoice") return { type: "payment_failed", tenantId: meta.tenant_id, invoiceId: meta.wastezero_invoice, providerRef: d.reference, error: d.gateway_response };
       return { type: "ignored", providerType: event.event };

@@ -240,7 +240,26 @@ export function demoContext(ctx) {
     tenant.org.roi = { [period]: { at: new Date().toISOString(), errors: {}, github: { byLogin: { ...byLogin, "ci-bot": 31 }, total: Object.values(byLogin).reduce((a, b) => a + b, 0) + 31 } } };
   }
   const receipts = demoReceipts(ctx, tenant, rules);
+  if (!events.walletMarked) {                           // the search feature runs on managed models, paid from the wallet
+    for (const e of events) {
+      if (e.status !== 200 || !(e.tag === "search-answers" || e.tag === "doc-extraction")) continue;
+      if (e.tag === "search-answers") e.requestedModel = "wz/fast";
+      e.keySource = "wastezero"; e.walletUsd = Math.round(e.actualCostUsd * 1.05 * 1e6) / 1e6;
+    }
+    events.walletMarked = true;
+  }
+  if (tenant) {
+    tenant.wallet = { enabled: true, balanceUsd: 412.37, autoTopUp: { enabled: true, belowUsd: 100, amountUsd: 500 }, lowAlertUsd: 150, lastTopUpAt: new Date(Date.now() - 9 * DAY).toISOString() };
+    tenant.billing = { ...(tenant.billing || {}), status: "card_on_file", cardBrand: "visa", cardLast4: "4242" };
+    tenant.policy.autoModels = { "*": "wz/balanced", "search-answers": "wz/fast", "contract-review": "wz/best" };
+  }
+  const ledger = [
+    { at: new Date(Date.now() - 9 * DAY).toISOString(), tenantId: DEMO_ID, type: "topup", amountUsd: 500, balanceUsd: 655.12, by: "auto" },
+    { at: new Date(Date.now() - 31 * DAY).toISOString(), tenantId: DEMO_ID, type: "topup", amountUsd: 500, balanceUsd: 538.4, by: "auto" },
+    { at: new Date(Date.now() - 34 * DAY).toISOString(), tenantId: DEMO_ID, type: "topup", amountUsd: 250, balanceUsd: 250, by: "customer" }
+  ];
   return Object.assign(Object.create(ctx), {
+    wallet: { add: async () => null, forTenant: async () => ledger, log: { all: async () => ledger } },
     demo: true, receipts,
     events: { all: async () => events, query: async (fn, limit) => events.filter(fn).slice(0, limit) },
     meter, breaker,
