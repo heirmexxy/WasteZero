@@ -6,7 +6,7 @@ import { seatAdvice, DEFAULT_SEAT_PLANS } from "./seats.js";
 import { creditsReport } from "./credits.js";
 import { batchableReport, BATCH_DISCOUNT } from "./deferred.js";
 import { economics } from "./economics.js";
-import { benchmarks } from "./benchmarks.js";
+import { benchmarks, demoBenchmarks } from "./benchmarks.js";
 import { normalizePolicy } from "./tenants.js";
 
 // Customer dashboard API for Security (circuit breaker + firewall) and Insights.
@@ -37,7 +37,7 @@ export async function handleInsightsApi(ctx, req, res, tenant, api, url, { json,
     return json(res, 200, {
       roi: roiReport(tenant, events, period), seats: seatAdvice(tenant, events), credits: creditsReport(tenant, events),
       batch: { ...batchableReport(tenant, events), discount: BATCH_DISCOUNT }, margins: economics({ events, tenant }),
-      benchmarks: benchmarks(ctx, tenant, events, period), policy: { seatPlans: tenant.policy.seatPlans, defaultSeatPlans: DEFAULT_SEAT_PLANS, credits: tenant.policy.credits,
+      benchmarks: ctx.demo ? demoBenchmarks(tenant, events, period) : benchmarks(ctx, tenant, events, period), policy: { seatPlans: tenant.policy.seatPlans, defaultSeatPlans: DEFAULT_SEAT_PLANS, credits: tenant.policy.credits,
         marginAlertPct: tenant.policy.marginAlertPct, shareBenchmarks: tenant.policy.shareBenchmarks, planPrices: tenant.policy.planPrices }
     });
   }

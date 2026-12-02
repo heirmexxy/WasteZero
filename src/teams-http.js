@@ -266,7 +266,7 @@ export async function handleTeamsPages(ctx, req, res, url) {
     if (limited(`me:${ip}`, 5)) return sendHtml(res, 429, signinPage("", "Too many attempts. Try again in 15 minutes."));
     const form = await readForm(req).catch(() => ({}));
     const email = String(form.email || "").trim().toLowerCase();
-    for (const t of ctx.tenants.list()) {
+    for (const t of ctx.tenants.list().filter((x) => !x.demo)) {
       const who = t.org?.enabled ? personByEmail(t.org, email) : null;
       if (who) {
         await ctx.mailer.send({ kind: "team-signin", to: who.email, subject: "Your AI budget link", text: `See your AI budget at ${t.name}, ask for more or get your key (link valid 1 hour): ${meLink(ctx, t, who, 3600)}` });

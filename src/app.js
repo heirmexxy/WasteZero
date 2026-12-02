@@ -25,9 +25,10 @@ import { shieldRequest } from "./shield.js";
 import { firewall, firewallRecord } from "./firewall.js";
 import { DeferredJobs, enqueue, publicJob, submitDeferred, pollDeferred, pruneDeferred } from "./deferred.js";
 import { Breaker } from "./breaker.js";
+import { ensureDemo, DEMO_ID } from "./demo.js";
 import { Settings, billingFor } from "./settings.js";
 import { TEAMS_PATHS, handleTeamsPages } from "./teams-http.js";
-import { ACCOUNT_PATHS, handleAccounts, isAdminSession, fromDashboard } from "./accounts.js";
+import { ACCOUNT_PATHS, handleAccounts, isAdminSession, fromDashboard, startCustomerSession } from "./accounts.js";
 import { handleApp } from "./dashboard.js";
 import { handleConsole, adminOverview } from "./console.js";
 import { PAGE_PATHS, handlePages } from "./pages.js";
@@ -137,6 +138,7 @@ export async function createApp(config, { fetch: fetchImpl = globalThis.fetch, l
   await ctx.company.init();
   await ctx.settings.init();
   await ctx.deferred.init();
+  if (config.demoEnabled) await ensureDemo(ctx);
   // WasteZero's own account: its agents and grader call AI through WasteZero itself.
   const perAgent = Object.fromEntries(["agent-chief_of_staff", "agent-inbox", "agent-prospector", "agent-onboarding"].map((t) => [t, Math.max(0.5, config.agents.dailyBudgetUsd / 4)]));
   ctx.internalKey = (await ctx.tenants.ensureInternal({ dailyBudgetUsd: config.agents.dailyBudgetUsd, perAgentDailyUsd: perAgent })).apiKey;
@@ -211,6 +213,12 @@ async function handle(ctx, req, res) {
   if (TEAMS_PATHS.has(p)) {
     const handled = await handleTeamsPages(ctx, req, res, url);
     if (handled !== null || res.headersSent) return;
+  }
+  if (p === "/demo" && req.method === "GET") {           // the live demo: sample company, read-only
+    const demo = ctx.tenants.get(DEMO_ID);
+    if (!demo) return send(res, 404, { error: "The demo is not available" });
+    res.writeHead(303, { location: "/app#overview", "set-cookie": startCustomerSession(ctx, demo), "cache-control": "no-store" });
+    return res.end();
   }
   if (ACCOUNT_PATHS.has(p)) {
     const handled = await handleAccounts(ctx, req, res, url);

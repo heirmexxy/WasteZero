@@ -70,7 +70,7 @@ export async function runOperator(ctx, { now = new Date() } = {}) {
   const events = await ctx.events.all();
   const invoices = latestInvoices(await ctx.invoices.all());
 
-  for (const tenant of ctx.tenants.list()) {
+  for (const tenant of ctx.tenants.list().filter((t) => !t.demo)) {
     const policy = tenant.policy;
     const allowed = new Set(policy.allowedOptimizations);
 

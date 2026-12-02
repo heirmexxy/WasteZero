@@ -208,7 +208,7 @@ test("Security and Insights tabs: scripts are valid and the dashboard links them
   const js = await (await fetch(s.base + "/app/insights.js")).text();
   assert.doesNotThrow(() => new vm.Script(js));
   const page = await (await fetch(s.base + "/app", { headers: { cookie: s.cookie } })).text();
-  assert.match(page, /data-t="security">Security/); assert.match(page, /data-t="insights">Insights/);
+  assert.match(page, /data-t="security">[\s\S]*?Security/); assert.match(page, /data-t="insights">[\s\S]*?Insights/);
   assert.equal((await s.api("GET", "/security")).status, 200);
   assert.equal((await s.api("GET", "/insights")).status, 200);
   await s.close();

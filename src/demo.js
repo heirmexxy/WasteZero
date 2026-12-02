@@ -1,0 +1,232 @@
+import { createHash } from "node:crypto";
+import { SpendMeter } from "./guard.js";
+import { Breaker } from "./breaker.js";
+import { sealSecret, defaultOrg } from "./teams.js";
+
+/**
+ * The live demo: "Northwind (demo)", a made-up software company with 35 days of sample traffic.
+ *
+ * Nothing about it touches real numbers. The demo account is a tenant flagged demo:true that
+ * listCustomers() leaves out (no invoices, agents, benchmarks, console totals or public stats),
+ * its sample events live only in memory (never written to the event log), it can't send traffic
+ * (no key is ever shown), and the dashboard refuses every change while signed in as the demo.
+ * The data is regenerated each day so the charts always end today.
+ */
+
+export const DEMO_ID = "t_demo_northwind";
+const DAY = 86400_000;
+
+function rng(seed) {                       // mulberry32: same day → same data
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const hash = (s) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+const r2 = (n) => Math.round(n * 1e6) / 1e6;
+
+// $ per million tokens: [input, cached input, output]
+const P = {
+  "claude-opus-4-7": [15, 1.5, 75], "claude-sonnet-4-5": [3, 0.3, 15], "claude-haiku-4-5": [1, 0.1, 5],
+  "gpt-4o": [2.5, 1.25, 10], "gpt-4o-mini": [0.15, 0.075, 0.6], "gemini-2.5-pro": [1.25, 0.31, 10], "gemini-2.5-flash": [0.3, 0.075, 2.5]
+};
+const cost = (model, inTok, cachedTok, outTok) => { const [i, c, o] = P[model]; return ((inTok - cachedTok) * i + cachedTok * c + outTok * o) / 1e6; };
+
+const TEAMS = [{ id: "platform", name: "Platform" }, { id: "mobile", name: "Mobile" }, { id: "data", name: "Data & ML" }];
+const PEOPLE = [
+  ["amara@northwind.example", "Amara Okafor", "technical", "platform", null, "amara-o"],
+  ["lin@northwind.example", "Lin Zhou", "technical", "platform", "amara@northwind.example", "linz"],
+  ["tobi@northwind.example", "Tobi Adeyemi", "technical", "platform", "lin@northwind.example", "tobi-a"],
+  ["sara@northwind.example", "Sara Mensah", "technical", "platform", "lin@northwind.example", "saram"],
+  ["diego@northwind.example", "Diego Ruiz", "technical", "mobile", "amara@northwind.example", "druiz"],
+  ["chidi@northwind.example", "Chidi Eze", "technical", "mobile", "diego@northwind.example", "chidi-e"],
+  ["hana@northwind.example", "Hana Sato", "technical", "mobile", "diego@northwind.example", "hanas"],
+  ["kofi@northwind.example", "Kofi Boateng", "delivery", "data", "amara@northwind.example", "kofib"],
+  ["mei@northwind.example", "Mei Tan", "delivery", "data", "kofi@northwind.example", "meit"],
+  ["omar@northwind.example", "Omar Haddad", "technical", "data", "kofi@northwind.example", "omarh"],
+  ["ruth@northwind.example", "Ruth Wanjiru", "non-technical", "mobile", "diego@northwind.example", null],
+  ["james@northwind.example", "James Cole", "non-technical", "platform", "lin@northwind.example", null]
+];
+const CUSTOMERS = Array.from({ length: 240 }, (_, i) => ({ id: `cust-${1000 + i}`, label: ["Acme Retail", "Blue Fin Bank", "Kora Health", "Lumen Labs", "Mosaic Learning", "Orbit Freight", "Pine Legal", "Quanta Insurance"][i % 8] + (i >= 8 ? ` ${Math.floor(i / 8) + 1}` : ""), plan: i % 11 === 0 ? "business" : i % 3 === 0 ? "pro" : "starter" }));
+
+/** Create (or refresh) the demo account record. Idempotent. */
+export async function ensureDemo(ctx) {
+  let t = ctx.tenants.get(DEMO_ID);
+  if (!t) {
+    const created = await ctx.tenants.create({ name: "Northwind (demo)", email: "demo@northwind.example", source: "demo" });
+    t = ctx.tenants.get(created.tenant.id);
+    t.id = DEMO_ID;                 // a fixed id keeps links and sessions stable
+    t.keys = [];                    // the demo can't send traffic
+  }
+  const now = Date.now();
+  Object.assign(t, { demo: true, name: "Northwind (demo)", active: true });
+  t.policy = { ...t.policy, planPrices: { starter: 29, pro: 99, business: 299 }, budgets: { ...t.policy.budgets, monthlyUsd: 9000 },
+    credits: [{ id: "anth-2026", provider: "anthropic", amountUsd: 12000, startAt: new Date(now - 50 * DAY).toISOString(), expiresAt: new Date(now + 25 * DAY).toISOString(), originalModel: "gemini-2.5-pro", cheaperModel: "gemini-2.5-flash", method: "judge", score: null, note: "Annual commit" }],
+    allowedOptimizations: ["cache", "route", "prompt_cache"], marginAlertPct: 30 };
+  const o = defaultOrg();
+  o.enabled = true;
+  o.teams = TEAMS.map((x) => ({ ...x, leadId: null }));
+  o.people = PEOPLE.map(([email, name, roleId, teamId, , gh], i) => ({ id: `p_demo${String(i).padStart(4, "0")}`, email, name, roleId, teamId, githubLogin: gh, active: true, keyId: gh ? `k_demo${i}` : null }));
+  for (const [i, row] of PEOPLE.entries()) { const m = row[4] && o.people.find((p) => p.email === row[4]); o.people[i].managerId = m ? m.id : null; }
+  for (const team of o.teams) team.leadId = o.people.find((p) => p.teamId === team.id && !o.people.some((q) => q.id === p.managerId && q.teamId === team.id))?.id || null;
+  o.people.find((p) => p.email === "diego@northwind.example").seat = "Claude Team Premium";
+  o.settings.slackWebhookUrl = "";
+  o.integrations = { github: { org: "northwind-demo", token: { ...sealSecret(ctx.config, "demo-token-not-real"), hint: "ghp_…demo" } } };
+  o.exceptions = [{ id: "ex_demo000001", personId: o.people[2].id, amountUsd: 400, reason: "Migrating the billing service to the new API this sprint", roi: "Replaces about two weeks of manual refactoring; 14 PRs merged last month at $31 each.", level: 2, days: 90, state: "pending",
+    groups: [{ name: "third-line manager", emails: ["amara@northwind.example"], approvedBy: null }], createdAt: new Date(now - 6 * 3600_000).toISOString() }];
+  t.org = o;
+  await ctx.tenants.doc.save();
+  return t;
+}
+
+let cache = { day: null, events: null };
+let meterCache = { events: null, meter: null };
+
+/** 35 days of sample traffic ending now. */
+export function demoEvents(now = Date.now()) {
+  const dayKey = Math.floor(now / DAY);
+  if (cache.day === dayKey && cache.events) return cache.events;
+  const rand = rng(dayKey * 7919);
+  const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+  const people = PEOPLE.map((_, i) => ({ id: `p_demo${String(i).padStart(4, "0")}`, team: PEOPLE[i][3], heavy: [1, 2, 5, 9].includes(i) ? 2.2 : PEOPLE[i][2] === "non-technical" ? 0.15 : 1 }));
+  const weighted = people.flatMap((p) => Array(Math.max(1, Math.round(p.heavy * 4))).fill(p));
+  const events = [];
+  const start = now - 35 * DAY;
+  for (let d = 0; d < 35; d++) {
+    const dayStart = start + d * DAY;
+    const dow = new Date(dayStart).getUTCDay();
+    const weekday = dow === 0 || dow === 6 ? 0.35 : 1;
+    const growth = 0.8 + d * 0.012;
+    const routedSupport = d >= 13;            // the support-chat route went live ~3 weeks ago
+    const at = () => new Date(dayStart + (7 + rand() * 13) * 3600_000).toISOString();
+    const base = (extra) => ({ tenantId: DEMO_ID, status: 200, keySource: "customer", overheadMs: Math.round(1 + rand() * 3), latencyMs: Math.round(400 + rand() * 2600), ...extra });
+
+    // 1) Coding agents (Claude Code through WasteZero for Teams)
+    for (let i = 0, n = Math.round(260 * weekday * growth); i < n; i++) {
+      const p = pick(weighted);
+      const model = rand() < 0.16 ? "claude-opus-4-7" : rand() < 0.1 ? "claude-haiku-4-5" : "claude-sonnet-4-5";
+      const inTok = Math.round(60000 + rand() * 110000), cached = Math.round(inTok * (0.3 + rand() * 0.35)), out = Math.round(1500 + rand() * 4500);
+      const actual = cost(model, inTok, cached, out), baseline = cost(model, inTok, 0, out);
+      const fw = rand() < 0.012 ? { secrets: { aws_access_key: 1 }, pii: {}, secretsAction: "masked", piiAction: null } : null;
+      events.push(base({ timestamp: at(), provider: "anthropic", format: "anthropic", tag: "code-agent", requestedModel: model, servedModel: model, promptTokens: inTok, cachedTokens: cached, completionTokens: out,
+        actualCostUsd: r2(actual), baselineCostUsd: r2(baseline), savingsUsd: r2(baseline - actual), optimization: "prompt_cache", personId: p.id, teamId: p.team, sessionKey: `${DEMO_ID}|${p.id}|${hash(p.id + d + Math.floor(i / 12))}`, ...(fw ? { firewall: fw } : {}) }));
+    }
+    // 2) Customer support assistant (end customers, plans)
+    for (let i = 0, n = Math.round(900 * (0.7 + weekday * 0.3) * growth); i < n; i++) {
+      const c = CUSTOMERS[Math.floor(Math.pow(rand(), 1.8) * CUSTOMERS.length)];
+      const inTok = Math.round(9000 + rand() * 16000), out = Math.round(350 + rand() * 650);
+      const baseline = cost("gpt-4o", inTok, 0, out);
+      let model = "gpt-4o", actual = baseline, opt = null;
+      if (rand() < 0.07) { actual = 0; opt = "cache"; model = "gpt-4o"; }
+      else if (routedSupport && rand() < 0.62) { model = "gpt-4o-mini"; actual = cost(model, inTok, 0, out); opt = "route"; }
+      const fw = rand() < 0.02 ? { secrets: {}, pii: { email: 1 }, secretsAction: null, piiAction: "logged" } : null;
+      events.push(base({ timestamp: at(), provider: "openai", format: "openai", tag: "support-chat", requestedModel: "gpt-4o", servedModel: model, promptTokens: inTok, cachedTokens: 0, completionTokens: out,
+        actualCostUsd: r2(actual), baselineCostUsd: r2(baseline), savingsUsd: r2(baseline - actual), optimization: opt, endUser: hash(c.id), endUserLabel: c.label, plan: c.plan, ...(fw ? { firewall: fw } : {}) }));
+    }
+    // 3) Search answers (cheap, often repeated)
+    for (let i = 0, n = Math.round(520 * (0.6 + weekday * 0.4) * growth); i < n; i++) {
+      const c = pick(CUSTOMERS);
+      const inTok = Math.round(1800 + rand() * 1500), out = Math.round(120 + rand() * 200);
+      const baseline = cost("gpt-4o-mini", inTok, 0, out);
+      const hit = rand() < 0.31;
+      events.push(base({ timestamp: at(), provider: "openai", format: "openai", tag: "search-answers", requestedModel: "gpt-4o-mini", servedModel: "gpt-4o-mini", promptTokens: inTok, cachedTokens: 0, completionTokens: out,
+        actualCostUsd: hit ? 0 : r2(baseline), baselineCostUsd: r2(baseline), savingsUsd: hit ? r2(baseline) : 0, optimization: hit ? "cache" : null, endUser: hash(c.id), endUserLabel: c.label, plan: c.plan }));
+    }
+    // 4) Document extraction (Gemini Pro; a cheaper model is being tested)
+    for (let i = 0, n = Math.round(160 * weekday * growth); i < n; i++) {
+      const inTok = Math.round(40000 + rand() * 60000), out = Math.round(1500 + rand() * 2500);
+      const c = cost("gemini-2.5-pro", inTok, 0, out);
+      events.push(base({ timestamp: at(), provider: "gemini", format: "openai", tag: "doc-extraction", requestedModel: "gemini-2.5-pro", servedModel: "gemini-2.5-pro", promptTokens: inTok, cachedTokens: 0, completionTokens: out, actualCostUsd: r2(c), baselineCostUsd: r2(c), savingsUsd: 0, optimization: null }));
+    }
+    // 5) Nightly reports through the half-price batch service
+    for (let i = 0; i < 80; i++) {
+      const inTok = Math.round(60000 + rand() * 60000), out = Math.round(3000 + rand() * 4000);
+      const full = cost("claude-sonnet-4-5", inTok, 0, out);
+      events.push(base({ timestamp: new Date(dayStart + (2 + rand()) * 3600_000).toISOString(), provider: "anthropic", format: "anthropic", tag: "nightly-report", requestedModel: "claude-sonnet-4-5", servedModel: "claude-sonnet-4-5", deferred: true,
+        promptTokens: inTok, cachedTokens: 0, completionTokens: out, actualCostUsd: r2(full / 2), baselineCostUsd: r2(full), savingsUsd: r2(full / 2), optimization: "batch" }));
+    }
+    // 6) Weekly evaluation run, not yet batched (shows up as "could be half price")
+    if (dow === 3) for (let i = 0; i < 900; i++) {
+      const inTok = Math.round(12000 + rand() * 10000), out = Math.round(300 + rand() * 300);
+      const c = cost("gpt-4o", inTok, 0, out);
+      events.push(base({ timestamp: new Date(dayStart + (14 + rand() * 2) * 3600_000).toISOString(), provider: "openai", format: "openai", tag: "weekly-eval", requestedModel: "gpt-4o", servedModel: "gpt-4o", promptTokens: inTok, cachedTokens: 0, completionTokens: out, actualCostUsd: r2(c), baselineCostUsd: r2(c), savingsUsd: 0, optimization: null }));
+    }
+    // a runaway agent session, caught by the circuit breaker, 9 days ago
+    if (d === 26) {
+      const p = people[5];
+      for (let i = 0; i < 160; i++) {
+        const c = cost("claude-opus-4-7", 90000, 60000, 3000);
+        events.push(base({ timestamp: new Date(dayStart + 23 * 3600_000 + i * 12_000).toISOString(), provider: "anthropic", format: "anthropic", tag: "code-agent", requestedModel: "claude-opus-4-7", servedModel: "claude-opus-4-7", promptTokens: 90000, cachedTokens: 60000, completionTokens: 3000,
+          actualCostUsd: r2(c), baselineCostUsd: r2(cost("claude-opus-4-7", 90000, 0, 3000)), savingsUsd: r2(cost("claude-opus-4-7", 90000, 0, 3000) - c), optimization: "prompt_cache", personId: p.id, teamId: p.team, sessionKey: `${DEMO_ID}|${p.id}|runaway` }));
+      }
+      events.push(base({ timestamp: new Date(dayStart + 23 * 3600_000 + 41 * 12_000).toISOString(), status: 429, provider: "anthropic", tag: "code-agent", requestedModel: "claude-opus-4-7", blocked: "session_paused", actualCostUsd: 0, baselineCostUsd: 0, savingsUsd: 0, personId: p.id, teamId: p.team }));
+    }
+  }
+  events.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  cache = { day: dayKey, events };
+  return events;
+}
+
+function demoRules(now = Date.now()) {
+  const iso = (ms) => new Date(ms).toISOString();
+  const stats = (shadow, audit) => ({ shadow: { evalSpendUsd: 3.1, referenceCostUsd: 41.2, candidateCostUsd: 2.6, ...shadow }, audit: { evalSpendUsd: 1.4, recent: Array(40).fill(1).map((x, i) => (i % 17 === 3 ? 0 : 1)), ...audit } });
+  return [
+    { id: "r_demo_route1", tenantId: DEMO_ID, type: "route", match: { model: "gpt-4o", tag: "support-chat" }, target: "gpt-4o-mini", state: "active", estMonthlySavingsUsd: 1180,
+      evidence: { reason: "Most support replies are short answers from the help centre" }, stats: stats({ n: 60, passed: 57 }, { n: 412, passed: 399 }),
+      samples: [
+        { at: iso(now - 2 * 3600_000), passed: true, method: "judge", score: 0.96, request: "How do I export last month's invoices as PDF?", originalModel: "gpt-4o", cheaperModel: "gpt-4o-mini",
+          original: "Go to Billing → Invoices, pick the month, then choose Export → PDF. You can also select several invoices and download them as one ZIP file.",
+          cheaper: "Open Billing → Invoices, select the month and click Export → PDF. To download several at once, tick them and choose Download as ZIP." },
+        { at: iso(now - 7 * 3600_000), passed: true, method: "judge", score: 0.93, request: "Can I change the email address on my account?", originalModel: "gpt-4o", cheaperModel: "gpt-4o-mini",
+          original: "Yes. Go to Settings → Profile, edit the email field and confirm the change from the link we send to your new address.",
+          cheaper: "Yes: Settings → Profile → Email. We'll send a confirmation link to the new address; the change applies once you click it." }
+      ], createdAt: iso(now - 24 * DAY), updatedAt: iso(now - 22 * DAY), history: [{ at: iso(now - 24 * DAY), from: null, to: "proposed", actor: "operator", reason: "created" }, { at: iso(now - 23 * DAY), from: "proposed", to: "shadow", actor: "customer", reason: "Customer approved testing" }, { at: iso(now - 22 * DAY), from: "shadow", to: "active", actor: "customer", reason: "Customer approved after quality tests" }] },
+    { id: "r_demo_route2", tenantId: DEMO_ID, type: "route", match: { model: "gemini-2.5-pro", tag: "doc-extraction" }, target: "gemini-2.5-flash", state: "shadow", estMonthlySavingsUsd: 640,
+      evidence: { reason: "Structured extraction with a fixed schema" }, stats: stats({ n: 46, passed: 44, referenceCostUsd: 22.4, candidateCostUsd: 5.1 }, { n: 0, passed: 0, recent: [] }),
+      samples: [
+        { at: iso(now - 3 * 3600_000), passed: true, request: "Extract the fields from this document", original: '{"invoice_no":"INV-20931","total":"4,180.00","currency":"EUR","due":"2026-12-14"}', cheaper: '{"invoice_no":"INV-20931","total":"4,180.00","currency":"EUR","due":"2026-12-14"}', originalModel: "gemini-2.5-pro", cheaperModel: "gemini-2.5-flash", method: "judge", score: null, note: "Identical fields" },
+        { at: iso(now - 9 * 3600_000), passed: true, request: "Extract the fields from this document", original: '{"party":"Orbit Freight Ltd","term_months":24,"notice_days":60}', cheaper: '{"party":"Orbit Freight Ltd.","term_months":24,"notice_days":60}', originalModel: "gemini-2.5-pro", cheaperModel: "gemini-2.5-flash", method: "judge", score: null, note: "Same meaning (punctuation only)" },
+        { at: iso(now - 20 * 3600_000), passed: false, request: "Extract the fields from this document", original: '{"line_items":7,"tax":"19%"}', cheaper: '{"line_items":6,"tax":"19%"}', originalModel: "gemini-2.5-pro", cheaperModel: "gemini-2.5-flash", method: "judge", score: null, note: "Missed one line item on a scanned page" }
+      ], createdAt: iso(now - 5 * DAY), updatedAt: iso(now - 4 * DAY), history: [{ at: iso(now - 5 * DAY), from: null, to: "proposed", actor: "operator", reason: "created" }, { at: iso(now - 4 * DAY), from: "proposed", to: "shadow", actor: "customer", reason: "Customer approved testing" }] },
+    { id: "r_demo_cache1", tenantId: DEMO_ID, type: "cache", match: { model: "gpt-4o-mini", tag: "search-answers" }, target: null, state: "active", estMonthlySavingsUsd: 210,
+      evidence: { reason: "31% of search questions repeat word for word within a day" }, stats: stats({ n: 0, passed: 0 }, { n: 0, passed: 0, recent: [] }), samples: [], createdAt: iso(now - 30 * DAY), updatedAt: iso(now - 30 * DAY), history: [] },
+    { id: "r_demo_route3", tenantId: DEMO_ID, type: "route", match: { model: "claude-opus-4-7", tag: "code-agent" }, target: "claude-sonnet-4-5", state: "proposed", estMonthlySavingsUsd: 2350,
+      evidence: { reason: "Short edits and test runs on the top model: 61% of Opus calls are under 2,000 output tokens" }, stats: stats({ n: 0, passed: 0, referenceCostUsd: 0, candidateCostUsd: 0, evalSpendUsd: 0 }, { n: 0, passed: 0, recent: [] }), samples: [], createdAt: iso(now - 1 * DAY), updatedAt: iso(now - 1 * DAY), history: [] }
+  ];
+}
+
+function demoInvoices(now = Date.now()) {
+  const m = (k) => { const d = new Date(now); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - k); return d.toISOString().slice(0, 7); };
+  return [
+    { id: "inv_demo_2", tenantId: DEMO_ID, period: m(2), status: "paid", savingsUsd: 3120.4, feeUsd: 624.08, baseFeeUsd: 0, usageUsd: 0, totalUsd: 684.08, seats: 12, seatPriceUsd: 5, seatsUsd: 60, createdAt: new Date(now - 40 * DAY).toISOString(), payment: { paidAt: new Date(now - 38 * DAY).toISOString() } },
+    { id: "inv_demo_1", tenantId: DEMO_ID, period: m(1), status: "paid", savingsUsd: 4486.9, feeUsd: 897.38, baseFeeUsd: 0, usageUsd: 0, totalUsd: 957.38, seats: 12, seatPriceUsd: 5, seatsUsd: 60, createdAt: new Date(now - 10 * DAY).toISOString(), payment: { paidAt: new Date(now - 8 * DAY).toISOString() } }
+  ];
+}
+
+/**
+ * A view of the app's context for the demo account: sample events, a meter built from them,
+ * sample rules and invoices, one paused agent session. Everything else is the real context.
+ */
+export function demoContext(ctx) {
+  const events = demoEvents();
+  if (meterCache.events !== events) { const mt = new SpendMeter(); for (const e of events) mt.add(e); meterCache = { events, meter: mt }; }
+  const meter = meterCache.meter;
+  const breaker = new Breaker();
+  breaker.pause(`${DEMO_ID}|p_demo0005|sess-demo`, 60, "spent $41.80 in 10 minutes (limit $25)");
+  breaker.state(`${DEMO_ID}|p_demo0005|sess-demo`).label = "session 7c1e92aa";
+  const rules = demoRules();
+  const tenant = ctx.tenants.get(DEMO_ID);
+  if (tenant?.org) {                                    // ROI data, as if GitHub had been synced today
+    const period = new Date().toISOString().slice(0, 7);
+    const byLogin = { "amara-o": 6, linz: 19, "tobi-a": 23, saram: 11, druiz: 9, "chidi-e": 17, hanas: 12, kofib: 4, meit: 5, omarh: 14 };
+    tenant.org.roi = { [period]: { at: new Date().toISOString(), errors: {}, github: { byLogin: { ...byLogin, "ci-bot": 31 }, total: Object.values(byLogin).reduce((a, b) => a + b, 0) + 31 } } };
+  }
+  return Object.assign(Object.create(ctx), {
+    demo: true,
+    events: { all: async () => events, query: async (fn, limit) => events.filter(fn).slice(0, limit) },
+    meter, breaker,
+    rules: { forTenant: (id) => (id === DEMO_ID ? rules : []), get: (id) => rules.find((r) => r.id === id) || null, list: (fn = () => true) => rules.filter(fn) },
+    invoices: { all: async () => demoInvoices() },
+    payments: { enabled: true }
+  });
+}
+
+export const DEMO_READ_ONLY = "This is the live demo with sample data, so changes are switched off. Create a free account to try it on your own traffic.";

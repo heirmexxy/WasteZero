@@ -50,7 +50,7 @@
       let html = "";
 
       // Benchmarks
-      html += '<h2>How you compare</h2>';
+      html += '<h2>How you compare</h2>' + (b.sample ? '<p class="small muted">Demo: compared with sample peer figures, not real companies.</p>' : '');
       if (b.insights.length) html += '<div class="notice">' + b.insights.map(esc).join("<br>") + '</div>';
       html += table(b.rows, [
         ["Measure", (x) => esc(x.label)],

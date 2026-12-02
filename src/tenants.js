@@ -198,7 +198,7 @@ export class Tenants {
   get(id) { return this.doc.data.tenants.find((t) => t.id === id) || null; }
   list() { return this.doc.data.tenants.filter((t) => t.active); }
   /** Paying customers only: excludes WasteZero's own internal account. */
-  listCustomers() { return this.list().filter((t) => !t.internal); }
+  listCustomers() { return this.list().filter((t) => !t.internal && !t.demo); }
 
   /**
    * WasteZero's own account: its agents, grader and prospecting run their AI calls through

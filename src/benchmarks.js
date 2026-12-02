@@ -90,3 +90,23 @@ function insight(k, meta, you, median) {
   const cmp = meta.better === "lower" ? `${x}x the median` : `${round(median / you, 1)}x below the median`;
   return `${meta.label}: you're at ${cmp} of peer companies. ${tips[k]}`;
 }
+
+/** For the live demo only: the same table against fixed, clearly labelled sample peers. */
+export function demoBenchmarks(tenant, events, period = new Date().toISOString().slice(0, 7)) {
+  const mine = companyMetrics(tenant, events, period) || {};
+  const PEERS = { spendPerEmployeeUsd: [96, 140, 228], topTierSharePct: [18, 31, 47], cachedInputPct: [9, 18, 34], savingsRatePct: [11, 22, 33], costPerRequestUsd: [0.012, 0.031, 0.058], usdPerPr: [1.6, 2.4, 3.9] };
+  const rows = [], insights = [];
+  for (const [k, meta] of Object.entries(METRICS)) {
+    const [p25, median, p75] = PEERS[k], you = mine[k] ?? null;
+    const row = { metric: k, ...meta, companies: 38, enough: true, you: you != null ? round(you, 4) : null, median, p25, p75 };
+    if (you != null) {
+      row.ratio = round(you / median, 2);
+      const worse = meta.better === "lower" ? you > median * 1.3 : you < median * 0.7;
+      const better = meta.better === "lower" ? you < median * 0.8 : you > median * 1.2;
+      row.verdict = worse ? "worse" : better ? "better" : "typical";
+      if (worse) insights.push(insight(k, meta, you, median));
+    }
+    rows.push(row);
+  }
+  return { period, minCompanies: MIN_COMPANIES, sharing: true, contributing: 38, rows, insights, sample: true };
+}

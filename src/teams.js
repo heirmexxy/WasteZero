@@ -264,7 +264,7 @@ export async function decideException(ctx, tenant, exId, approverEmail, decision
 /** Mark expired extras and ask for a review (run by the operator). */
 export async function sweepTeams(ctx, now = new Date()) {
   let n = 0;
-  for (const t of ctx.tenants.list()) {
+  for (const t of ctx.tenants.list().filter((x) => !x.demo)) {
     const o = t.org;
     if (!o?.enabled) continue;
     for (const x of o.exceptions) {

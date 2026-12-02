@@ -1,5 +1,9 @@
 import { customerFromSession, fromDashboard } from "./accounts.js";
-import { layout, sendHtml } from "./ui.js";
+import { layout, sendHtml, icon } from "./ui.js";
+import { demoContext, DEMO_READ_ONLY } from "./demo.js";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+const CHARTS_JS = readFileSync(fileURLToPath(new URL("./charts-client.js", import.meta.url)), "utf8");
 import { summarize, statementCsv } from "./reports.js";
 import { wasteReport } from "./waste.js";
 import { economics, forecastMonth } from "./economics.js";
@@ -50,7 +54,20 @@ async function overview(ctx, tenant) {
   const byProvider = {};
   for (const e of thisMonth) { const k = e.provider || "openai"; byProvider[k] = (byProvider[k] || 0) + (e.actualCostUsd || 0); }
   const pending = ctx.rules.forTenant(tenant.id).filter((r) => ["proposed", "shadow"].includes(r.state));
+  // Last 30 days, day by day: what was spent, and what it would have cost without WasteZero.
+  const dayMs = 86400_000, today0 = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+  const days = Array.from({ length: 30 }, (_, i) => ({ date: new Date(today0 - (29 - i) * dayMs).toISOString().slice(0, 10), spendUsd: 0, withoutUsd: 0, savingsUsd: 0, requests: 0 }));
+  const idx = new Map(days.map((d, i) => [d.date, i]));
+  for (const e of all) {
+    const i = idx.get(String(e.timestamp).slice(0, 10));
+    if (i == null) continue;
+    days[i].spendUsd += e.actualCostUsd || 0; days[i].withoutUsd += e.baselineCostUsd || e.actualCostUsd || 0; days[i].savingsUsd += e.savingsUsd > 0 ? e.savingsUsd : 0; days[i].requests++;
+  }
+  for (const d of days) for (const k of ["spendUsd", "withoutUsd", "savingsUsd"]) d[k] = Number(d[k].toFixed(2));
+  const METHOD = { cache: "Reused answers", route: "Cheaper model (tested)", prompt_cache: "Prompt caching", batch: "Half-price batch", offer: "Cheapest provider" };
+  const bySavingsMethod = Object.entries(s.byOptimization || {}).map(([k, v]) => ({ method: k, label: METHOD[k] || k, savingsUsd: v.savingsUsd, calls: v.calls })).filter((x) => x.savingsUsd > 0).sort((a, b) => b.savingsUsd - a.savingsUsd);
   return {
+    daily: days, bySavingsMethod, demo: !!tenant.demo,
     name: tenant.name, paused: tenant.paused || null, allowed: tenant.policy.allowedOptimizations,
     firstRequestAt: all[0]?.timestamp || null, lastRequestAt: all.at(-1)?.timestamp || null, requestsAllTime: all.length,
     month: { requests: s.calls, spendUsd: s.actualCostUsd, withoutWasteZeroUsd: s.baselineCostUsd, savingsUsd: s.savingsUsd, errors: s.errors, blocked: thisMonth.filter((e) => e.blocked).length },
@@ -66,7 +83,9 @@ async function overview(ctx, tenant) {
 
 export async function handleApp(ctx, req, res, url) {
   const p = url.pathname, m = req.method;
+  if (p === "/app/charts.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }); return res.end(CHARTS_JS); }
   const tenant = customerFromSession(ctx, req);
+  if (tenant?.demo) ctx = demoContext(ctx);          // sample data, read-only
   if (p === "/app" || p === "/app/") {
     if (!tenant) { res.writeHead(303, { location: "/signin" }); return res.end(); }
     return sendHtml(res, 200, appPage(ctx, tenant));
@@ -74,6 +93,7 @@ export async function handleApp(ctx, req, res, url) {
   if (!p.startsWith("/app/api/")) return null;
   if (!tenant) return json(res, 401, { error: "Signed out. Reload the page to sign in again." });
   if (m !== "GET" && !fromDashboard(req)) return json(res, 403, { error: "Missing dashboard header" });
+  if (tenant.demo && m !== "GET") return json(res, 403, { error: DEMO_READ_ONLY });
   const api = p.slice("/app/api".length);
   const fresh = () => ctx.tenants.get(tenant.id);
   if (api === "/teams" || api.startsWith("/teams/")) return handleTeamsApi(ctx, req, res, fresh(), api, { json, readJson });
@@ -186,16 +206,23 @@ function telegramInfo(ctx, tenant) {
 // ------------------------------------------------------------ page
 
 const NAV = `<a href="/app">Dashboard</a><a href="/docs">Docs</a><a href="/signout">Sign out</a>`;
+const SECTIONS = [
+  ["Overview", [["overview", "home", "Overview"], ["savings", "cut", "Savings & waste"], ["approvals", "approve", "Approvals"]]],
+  ["Spend control", [["teams", "users", "WasteZero for Teams"], ["settings", "sliders", "Protection & settings"], ["security", "shield", "Security"]]],
+  ["Insights", [["insights", "chart", "Insights"], ["profit", "coins", "Profit per customer"]]],
+  ["Account", [["keys", "key", "API keys"], ["billing", "card", "Billing"], ["setup", "plug", "Setup"]]]
+];
 
 function appPage(ctx, tenant) {
   const base = ctx.config.publicBaseUrl || "";
+  const nav = SECTIONS.map(([g, items]) => `<div class="grp">${g}</div>` + items.map(([t, ic, label]) =>
+    `<button data-t="${t}">${icon(ic)}<span>${label}</span>${t === "approvals" ? ' <span id="pendingCount"></span>' : ""}</button>`).join("")).join("");
+  const banner = tenant.demo ? `<div class="demo-banner">You're looking at the live demo: a sample company with made-up data. Changes are switched off. <a href="/signup">Create a free account</a> to see your own.</div>` : "";
   return layout(`${tenant.name} · WasteZero`, `
-<div class="row" style="justify-content:space-between;margin:8px 0 0"><h1 style="margin:10px 0 0;font-size:28px" id="title">${tenant.name.replace(/[<>&"]/g, "")}</h1><span id="pausebox"></span></div>
-<div class="tabs" id="tabs">
-<button data-t="overview" class="on">Overview</button><button data-t="savings">Savings &amp; waste</button><button data-t="approvals">Approvals <span id="pendingCount"></span></button>
-<button data-t="profit">Profit per customer</button><button data-t="settings">Protection &amp; settings</button><button data-t="teams">WasteZero for Teams</button><button data-t="security">Security</button><button data-t="insights">Insights</button><button data-t="keys">API keys</button><button data-t="billing">Billing</button><button data-t="setup">Setup</button>
-</div>
-<div id="view"><p class="muted">Loading…</p></div><script src="/app/teams.js"></script><script src="/app/insights.js"></script>`, { nav: NAV, script: appScript(base) });
+<div class="app"><aside class="sidenav" id="nav">${nav}</aside>
+<section><div class="page-head"><div><div class="eyebrow" id="crumb">Overview</div><h1 id="title">${tenant.name.replace(/[<>&"]/g, "")}</h1></div><span id="pausebox"></span></div>
+<div id="view"><p class="muted">Loading…</p></div></section></div>
+<script src="/app/charts.js"></script><script src="/app/teams.js"></script><script src="/app/insights.js"></script>`, { nav: NAV, script: appScript(base), wide: true, banner });
 }
 
 function appScript(base) {
@@ -209,10 +236,10 @@ const when=(t)=>t?new Date(t).toLocaleString():"–";
 async function api(path,opt={}){const r=await fetch("/app/api"+path,{...opt,headers:{"content-type":"application/json","x-wz-ui":"1",...(opt.headers||{})}});
  if(r.status===401){location.href="/signin";throw new Error("signed out")}const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||("Error "+r.status));return j;}
 const view=$("#view");
-function tab(t){document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));view.innerHTML='<p class="muted">Loading…</p>';
+function tab(t){let label="";document.querySelectorAll("#nav button").forEach(b=>{const on=b.dataset.t===t;b.classList.toggle("on",on);if(on)label=b.querySelector("span").textContent});$("#crumb").textContent=label||"Overview";view.innerHTML='<p class="muted">Loading…</p>';
  (R[t]||R.overview)().catch(e=>view.innerHTML='<p class="err">'+esc(e.message)+'</p>');history.replaceState(null,"","#"+t);}
-document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
-function table(rows,cols){if(!rows.length)return '<p class="muted small">Nothing yet.</p>';return '<table><tr>'+cols.map(c=>'<th>'+c[0]+'</th>').join("")+'</tr>'+rows.map(r=>'<tr>'+cols.map(c=>'<td>'+c[1](r)+'</td>').join("")+'</tr>').join("")+'</table>';}
+document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>{tab(b.dataset.t);if(innerWidth<900)window.scrollTo({top:0})});
+function table(rows,cols){if(!rows.length)return '<p class="muted small">Nothing yet.</p>';return '<div class="table-wrap"><table><tr>'+cols.map(c=>'<th>'+c[0]+'</th>').join("")+'</tr>'+rows.map(r=>'<tr>'+cols.map(c=>'<td>'+c[1](r)+'</td>').join("")+'</tr>').join("")+'</table></div>';}
 async function pausebox(o){$("#pausebox").innerHTML=o.paused?'<span class="tag bad">Paused</span> <button class="btn sm good" id="rs">Resume traffic</button>':'<button class="btn sm alt" id="ps">Pause all traffic</button>';
  const rs=$("#rs"),ps=$("#ps");if(rs)rs.onclick=async()=>{await api("/resume",{method:"POST"});tab("overview")};
  if(ps)ps.onclick=async()=>{if(confirm("Pause all AI traffic through WasteZero? Requests will get a 429 until you resume."))await api("/pause",{method:"POST"});tab("overview")};
@@ -221,21 +248,8 @@ const R={};
 R.teams=()=>window.WZTeams({view,api,esc,usd,table,when});
 R.security=()=>window.WZSecurity({view,api,esc,table,when});
 R.insights=()=>window.WZInsights({view,api,esc,table,when});
-R.overview=async()=>{const o=await api("/overview");pausebox(o);
- const first=o.firstRequestAt?'<span class="tag">Receiving traffic</span> <span class="small muted">last request '+when(o.lastRequestAt)+'</span>':'<div class="notice"><strong>Waiting for your first request…</strong> Follow the <a href="#setup" onclick="tab(\\'setup\\');return false">setup</a> steps; this updates by itself.</div>';
- const f=o.forecast;const cap=o.budgets.monthlyUsd;
- view.innerHTML=first+(o.paused?'<div class="notice"><strong>Traffic is paused:</strong> '+esc(o.paused.reason)+'</div>':'')+
- '<div class="grid4" style="margin-top:14px">'+
- '<div class="card"><div class="stat">'+usd(o.month.spendUsd)+'</div><div class="small muted">AI spend this month</div></div>'+
- '<div class="card"><div class="stat">'+(f.projectedUsd!=null?usd(f.projectedUsd):"–")+'</div><div class="small muted">forecast for the month'+(cap?(' · budget '+usd(cap)):"")+'</div>'+(cap&&f.projectedUsd>cap?'<span class="tag bad">over budget pace</span>':"")+'</div>'+
- '<div class="card"><div class="stat">'+usd(o.month.savingsUsd)+'</div><div class="small muted">saved this month · fee '+o.feePct+'%</div></div>'+
- '<div class="card"><div class="stat">'+o.month.requests.toLocaleString()+'</div><div class="small muted">requests · '+o.month.blocked+' blocked by your protection</div></div></div>'+
- (o.pendingApprovals?'<div class="notice" style="margin-top:14px"><strong>'+o.pendingApprovals+' change'+(o.pendingApprovals>1?'s':'')+' waiting for you.</strong> <a href="#approvals" onclick="tab(\\'approvals\\');return false">Review</a></div>':'')+
- '<h2>Where the money goes</h2><div class="grid"><div class="card"><h3>By feature</h3>'+table(o.byTag,[["Feature",r=>esc(r.name)],["Spend",r=>usd(r.costUsd)],["Saved",r=>usd(r.savingsUsd)]])+'</div>'+
- '<div class="card"><h3>By model</h3>'+table(o.byModel,[["Model",r=>esc(r.name)],["Spend",r=>usd(r.costUsd)],["Calls",r=>r.calls]])+'</div>'+
- '<div class="card"><h3>By provider</h3>'+table(o.byProvider,[["Provider",r=>esc(r.name)],["Spend",r=>usd(r.costUsd)]])+'</div></div>'+
- '<p class="small muted" style="margin-top:14px">Today '+usd(o.todayUsd)+(o.overheadMsP50!=null?' · WasteZero adds '+Math.round(o.overheadMsP50)+' ms median':'')+' · <a href="/app/api/statement.csv">download this month\\'s statement (CSV)</a></p>';
- if(!o.firstRequestAt)setTimeout(()=>{if(location.hash==="#overview"||!location.hash)tab("overview")},8000);};
+R.overview=async()=>{const o=await api("/overview");pausebox(o);window.WZOverview({view,esc,usd,table,when,tab},o);
+ if(!o.firstRequestAt&&!o.demo)setTimeout(()=>{if(location.hash==="#overview"||!location.hash)tab("overview")},8000);};
 R.savings=async()=>{const w=await api("/waste");
  view.innerHTML='<div class="grid4"><div class="card"><div class="stat">'+usd(w.monthlyWasteUsd)+'</div><div class="small muted">waste found, per month</div></div><div class="card"><div class="stat">'+usd(w.savedSoFarUsd)+'</div><div class="small muted">saved in the last '+w.windowDays+' days</div></div><div class="card"><div class="stat">'+usd(w.monthlySpendUsd)+'</div><div class="small muted">monthly spend at current rate</div></div></div>'+
  (w.findings.length?w.findings.map(f=>'<div class="finding"><span class="tag '+(f.confidence==="estimated"?"est":"")+'">'+f.confidence+'</span><h3 style="margin-top:6px">'+esc(f.title)+'</h3><p class="money">'+usd(f.monthlyUsd)+' / month</p><p class="small">'+esc(f.detail)+'</p><p class="small muted">Fix: '+esc(f.fix)+'</p></div>').join(""):'<p class="muted" style="margin-top:14px">No waste found yet. This fills in as traffic flows.</p>')+

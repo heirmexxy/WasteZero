@@ -3,7 +3,7 @@ import { parseUsage, fetchOpenAIUsage, auditReport } from "./audit.js";
 import { note } from "./operator.js";
 import { escapeHtml, median, clientIp } from "./util.js";
 import { DEFAULT_POLICY } from "./tenants.js";
-import { layout } from "./ui.js";
+import { layout, icon } from "./ui.js";
 
 // Public website: landing page, free audit, public stats.
 export const SITE_PATHS = new Set(["/", "/audit", "/stats"]);
@@ -40,44 +40,113 @@ export async function publicStats(ctx) {
 
 function landing(stats) {
   const pct = DEFAULT_POLICY.revenueSharePct;
-  const proof = stats.totalSavedUsd >= 1 ? `<div class="grid" style="margin-top:28px">
-  <div class="card"><div class="stat">${money(stats.totalSavedUsd)}</div><div class="muted small">saved for customers so far</div></div>
-  <div class="card"><div class="stat">${stats.requestsOptimized.toLocaleString()}</div><div class="muted small">requests made cheaper</div></div>
-  ${stats.overheadMsP50 != null ? `<div class="card"><div class="stat">${Math.round(stats.overheadMsP50)} ms</div><div class="muted small">median delay WasteZero adds (p95 ${Math.round(stats.overheadMsP95)} ms)</div></div>` : ""}</div>` : "";
-  return layout("WasteZero — find where your AI money leaks", `
-<h1>Find where your AI money leaks.<br>Fix it without hurting quality.<br>Pay only from what we save.</h1>
-<p class="muted" style="font-size:18px;max-width:640px">WasteZero sits between your app and your AI model provider. It shows which feature, customer and prompt is burning money, stops runaway spend, and cuts waste with fixes it proves on your own traffic first.</p>
-<div class="row"><a class="btn" href="/audit">Get a free waste audit</a><a class="btn alt" href="/signup">Start observe-only</a></div>
-<p class="small muted">The audit takes 5 minutes, needs no code change, and never touches your traffic.</p>
-${proof}
-<h2>Sound familiar?</h2>
-<div class="grid">
-<div class="card"><h3>"Our AI bill doubled and nobody can explain why."</h3><p class="muted small">See cost by feature, customer and model, on every request.</p></div>
-<div class="card"><h3>"An agent looped overnight and cost us thousands."</h3><p class="muted small">The circuit breaker pauses just that session within minutes, and alerts the engineer and their manager with a resume link.</p></div>
-<div class="card"><h3>"We pay top-model prices for simple work."</h3><p class="muted small">Repeated answers are reused. Simple tasks move to cheaper models, but only after quality tests pass.</p></div>
-<div class="card"><h3>"Security won't let us roll out AI."</h3><p class="muted small">API keys, passwords and personal data are masked or blocked before any prompt leaves, with a compliance report for your auditors.</p></div>
-<div class="card"><h3>"What did $300k of tokens actually buy?"</h3><p class="muted small">AI spend against merged pull requests and tickets done, per person and team, from GitHub and Jira.</p></div>
-<div class="card"><h3>"Is our spend even normal?"</h3><p class="muted small">Benchmarks against similar companies, plus seat-or-pay-per-use advice, prepaid credit forecasts and half-price batch for work that can wait.</p></div>
+  // Live numbers only once there is enough real customer traffic to mean something.
+  const live = stats.requestsOptimized >= 1000 && stats.totalSavedUsd >= 100;
+  const proof = live ? `<div class="grid3" style="margin-top:8px">
+  <div class="card flat"><div class="stat">${money(stats.totalSavedUsd)}</div><div class="muted small">verified savings for customers so far</div></div>
+  <div class="card flat"><div class="stat">${stats.requestsOptimized.toLocaleString()}</div><div class="muted small">requests made cheaper</div></div>
+  ${stats.overheadMsP50 != null ? `<div class="card flat"><div class="stat">${Math.round(stats.overheadMsP50)} ms</div><div class="muted small">median delay added, measured on live traffic (p95 ${Math.round(stats.overheadMsP95)} ms)</div></div>` : ""}</div>` : "";
+  const pillar = (ic, title, text, points) => `<div class="card"><span class="ic">${icon(ic)}</span><h3>${title}</h3><p class="muted small">${text}</p><ul class="check small">${points.map((x) => `<li>${x}</li>`).join("")}</ul></div>`;
+  const step = (n, title, text) => `<div class="card flat"><span class="tag grey">Step ${n}</span><h3 style="margin-top:10px">${title}</h3><p class="muted small" style="margin:0">${text}</p></div>`;
+  const faq = (q, a) => `<details><summary>${q}</summary><p>${a}</p></details>`;
+  return layout("WasteZero: make every AI dollar work harder", `
+<section class="hero" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:44px;align-items:center;margin-top:24px">
+<div>
+<span class="eyebrow">${icon("spark", 15)} AI cost intelligence</span>
+<h1>Make every AI dollar work harder.</h1>
+<p class="lead">Know what your AI costs and what it delivers. WasteZero cuts the waste without hurting quality, and charges only from the savings it can prove.</p>
+<div class="row"><a class="btn lg" href="/demo">Open the live demo ${icon("arrow", 17)}</a><a class="btn alt lg" href="/audit">Free waste audit</a></div>
+<p class="small muted">The audit takes five minutes and never touches your traffic. Connecting is a one-line change.</p>
 </div>
+<a href="/demo" style="display:block;border-radius:16px;overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow-lg);background:#fff" aria-label="Open the live demo">
+<img src="/brand/screen-overview.png" alt="The WasteZero dashboard: spend with and without WasteZero, savings by method, and cost by feature" style="display:block;width:100%;height:auto"></a>
+</section>
+<div class="row small muted" style="margin-top:28px;gap:8px 18px"><span class="faint">Works with</span>${["OpenAI", "Anthropic", "Google Gemini", "DeepSeek", "Kimi", "OpenRouter", "Claude Code", "Cursor"].map((x) => `<span style="font-weight:600;color:var(--ink2)">${x}</span>`).join('<span class="faint">·</span>')}</div>
+${proof}
+
+<h2 style="margin-top:64px">One place for what AI costs, what it does, and what it shouldn't cost</h2>
+<div class="grid3">
+${pillar("eye", "Know the cost", "Every request is priced and attributed as it happens.", ["Cost by feature, team, person and customer", "Profit per customer and per plan", "Forecasts and benchmarks against peers"])}
+${pillar("cut", "Cut the waste", "Fixes are proven on your own traffic before they go live.", ["Cheaper models, only after quality tests pass", "Repeated answers reused, prompts cached", "Work that can wait runs at half price"])}
+${pillar("shield", "Control the spend", "Stop surprises before they reach the invoice.", ["Budgets per team and employee", "Runaway agents paused in minutes", "Secrets and personal data kept out of prompts"])}
+</div>
+
 <h2>How it works</h2>
 <div class="grid4">
-<div class="card"><span class="tag">1</span><h3>Audit</h3><p class="muted small">Upload a usage export or connect read-only usage data. Get waste in dollars per month.</p></div>
-<div class="card"><span class="tag">2</span><h3>Observe</h3><p class="muted small">Change one line (your base URL). Nothing about your traffic changes yet.</p></div>
-<div class="card"><span class="tag">3</span><h3>Prove</h3><p class="muted small">Cheaper options are tested on your real requests. You see the scores side by side.</p></div>
-<div class="card"><span class="tag">4</span><h3>Save</h3><p class="muted small">Fixes go live with your approval, are watched continuously, and roll back on their own if quality slips.</p></div>
+${step(1, "Audit", "Upload a usage export. See your waste in dollars per month, with no code change.")}
+${step(2, "Connect", "Point your SDK at WasteZero. Your traffic is unchanged; you just start to see it.")}
+${step(3, "Prove", "Cheaper options are tested on your real requests. You see the results side by side.")}
+${step(4, "Save", "You approve each change. It's watched constantly and rolls back by itself if quality slips.")}
 </div>
-<div class="card" style="margin-top:28px"><span class="tag">WasteZero for Teams</span><h3 style="margin-top:8px">AI budgets for every employee</h3><p class="muted small">Monthly budgets by role, team pools, alerts to managers and an approval chain, like the ones Salesforce, Coinbase and JPMorgan now use. Your teams' Claude Code and Cursor usage goes through WasteZero, which keeps routine work on cheaper models.</p><a class="btn sm" href="/teams">See WasteZero for Teams</a></div>
-<h2>Pricing</h2>
-<p><strong>${pct}% of the savings we verify</strong> against your provider bill. Nothing if we save nothing. Every saved request is listed in a statement you can download and check.</p>
-<h2>Trust</h2>
-<ul class="muted">
-<li>Prompts and answers are not stored. Request fingerprints are one-way hashes.</li>
-<li>Keep your own provider key; your provider bills you directly.</li>
-<li>Published added delay${stats.overheadMsP50 != null ? ` (currently ${Math.round(stats.overheadMsP50)} ms median)` : ""}, and a fallback snippet so your app goes straight to the provider if WasteZero is ever unreachable.</li>
-<li>Nothing changes without your written consent. Every automated decision is logged.</li>
-</ul>
-<div class="row"><a class="btn" href="/audit">Get a free waste audit</a></div>`,
-  { desc: "WasteZero finds where your AI model spend leaks, fixes it without hurting quality, and only charges from verified savings.", active: "/" });
+
+<section id="calculator" class="card" style="margin-top:56px;padding:28px">
+<div class="grid2" style="align-items:center;gap:32px">
+<div><span class="eyebrow">Estimate</span><h2 style="margin-top:8px">What could you save?</h2>
+<label for="cSpend">Monthly AI spend: <span id="cSpendV" class="num"></span></label><input type="range" id="cSpend" min="1000" max="500000" step="1000" value="25000">
+<label for="cTop">Share spent on top-tier models (e.g. Opus, GPT-4o): <span id="cTopV"></span></label><input type="range" id="cTop" min="0" max="100" value="60">
+<label for="cAgent">Share from agents and coding tools: <span id="cAgentV"></span></label><input type="range" id="cAgent" min="0" max="100" value="40">
+<label for="cWait">Share of work that could wait a few hours (reports, evaluations): <span id="cWaitV"></span></label><input type="range" id="cWait" min="0" max="60" value="10">
+</div>
+<div class="card soft" style="padding:24px">
+<div class="small muted">Typical savings for a profile like yours</div>
+<div class="stat" id="cRange" style="font-size:38px;margin:6px 0"></div>
+<div class="small muted">per month</div>
+<div class="tiny muted" style="margin-top:16px">Where it comes from (upper estimate)</div><div class="bars" id="cParts" style="margin-top:6px"></div>
+<p class="small" style="margin-top:14px">You keep <strong id="cKeep"></strong>; WasteZero's fee is ${pct}% of what's verified.</p>
+<p class="tiny muted" style="margin:0">This is an estimate from typical results, not a promise. The free audit measures it from your own usage, and in production every saving is checked request by request.</p>
+<div class="row" style="margin-bottom:0"><a class="btn" href="/audit">Get my measured number</a></div>
+</div></div></section>
+
+<section class="band">
+<span class="eyebrow">WasteZero for Teams</span>
+<h2 style="margin-top:8px">AI budgets for every employee, without slowing anyone down</h2>
+<p class="muted" style="max-width:680px">Coding agents can cost thousands of dollars a month per engineer. Give each role a monthly budget, pool budgets by team, alert people and managers before the limit, and approve extra budget up the chain. Routine work moves to cheaper models automatically, so people stay under budget.</p>
+<div class="row"><a class="btn good" href="/teams">See WasteZero for Teams</a><a class="btn alt" style="background:transparent;color:#fff;border-color:#3a3f4b" href="/pricing">$5 per active employee</a></div>
+</section>
+
+<h2>Built so finance can trust the number</h2>
+<div class="grid2 two">
+<div class="card"><h3>How a saving is counted</h3><p class="small muted">A saving is what the same request would have cost on the model you asked for, minus what it actually cost. Each one is listed in a statement you can download and check against your provider's bill.</p>
+<p class="small muted" style="margin:0"><strong>Never counted:</strong> requests moved to a cheaper model because someone hit a budget, provider price cuts, or lower usage.</p></div>
+<div class="card"><h3>Quality first</h3><p class="small muted" style="margin:0">A cheaper model is tested on a sample of your real requests before you're asked to approve it, and graded against your quality bar. Once live, it keeps being spot-checked and switches back automatically if quality drops.</p></div>
+<div class="card"><h3>Your data and keys</h3><p class="small muted" style="margin:0">Prompts and answers are not stored. Keep your own provider key and your provider bills you directly, or store it with us encrypted. If WasteZero is ever unreachable, a fallback setting sends your app straight to the provider.</p></div>
+<div class="card"><h3>Measured delay</h3><p class="small muted" style="margin:0">Every response reports the delay WasteZero added (in the <code>X-WasteZero-Overhead-Ms</code> header), so you can check it under your own load rather than take our word for it.</p></div>
+</div>
+
+<h2>Pricing that only works if we save you money</h2>
+<div class="grid3">
+<div class="card"><div class="stat">${pct}%</div><p class="muted small">of the savings we verify. Nothing if we save nothing.</p></div>
+<div class="card"><div class="stat">$5</div><p class="muted small">per employee per month for WasteZero for Teams, only for people who used AI that month.</p></div>
+<div class="card"><div class="stat">$0</div><p class="muted small">for the waste audit, observe-only mode and the live demo.</p></div>
+</div>
+<p class="small"><a href="/pricing">Full pricing</a></p>
+
+<h2>Questions</h2>
+<div class="faq">
+${faq("Will switching models make our answers worse?", "Not without you seeing it first. Every cheaper option is tested on your own requests and you see the results side by side before approving. Live changes keep being checked and roll back by themselves if quality slips.")}
+${faq("How much delay does WasteZero add?", "It's measured on every request and reported back to you in a response header, so you can check it under your own traffic.")}
+${faq("Do you store our prompts?", "No. Prompts and answers pass through and are not stored. We keep costs, token counts and one-way fingerprints so repeats can be recognised.")}
+${faq("Which providers work?", "OpenAI, Anthropic (including Claude Code), Google Gemini, DeepSeek, Kimi and anything on OpenRouter, each in its own API format, so your SDK doesn't change.")}
+${faq("What does it cost if you don't save us anything?", "Nothing. The fee is a share of verified savings. WasteZero for Teams adds a small monthly fee per active employee if you use it.")}
+</div>
+
+<section class="card" style="margin-top:56px;padding:32px;text-align:center">
+<h2 style="margin:0 0 8px">See it with real-looking data first</h2>
+<p class="muted">Click around a sample company's dashboard. Nothing to install, no sign-up.</p>
+<div class="row" style="justify-content:center;margin-bottom:0"><a class="btn lg" href="/demo">Open the live demo</a><a class="btn alt lg" href="/signup">Create a free account</a></div>
+</section>
+<style>@media(max-width:900px){.hero{grid-template-columns:1fr!important;gap:24px!important}}</style>
+<script>
+(function(){const $=(i)=>document.getElementById(i);const m=(n)=>"$"+Math.round(n).toLocaleString("en-US");
+function calc(){const s=+$("cSpend").value,top=+$("cTop").value/100,ag=+$("cAgent").value/100,wt=+$("cWait").value/100;
+$("cSpendV").textContent=m(s);$("cTopV").textContent=Math.round(top*100)+"%";$("cAgentV").textContent=Math.round(ag*100)+"%";$("cWaitV").textContent=Math.round(wt*100)+"%";
+const parts=[["Cheaper models, after tests",top*0.14,top*0.28],["Prompt caching for agents",ag*0.08,ag*0.20],["Reused answers",0.01,0.04],["Half-price batch",wt*0.3,wt*0.45]];
+let lo=parts.reduce((a,p)=>a+p[1],0),hi=parts.reduce((a,p)=>a+p[2],0);const cap=0.45;if(hi>cap){const k=cap/hi;hi=cap;lo=lo*k}
+$("cRange").textContent=m(s*lo)+" – "+m(s*hi);$("cKeep").textContent=m(s*lo*${(100 - pct) / 100})+" – "+m(s*hi*${(100 - pct) / 100});
+const mx=Math.max(...parts.map(p=>p[2]));$("cParts").innerHTML=parts.map(p=>'<div class="b"><span>'+p[0]+'</span><div class="track"><div class="fill" style="width:'+Math.max(2,p[2]/mx*100)+'%"></div></div><span class="num">'+m(s*p[2])+'</span></div>').join("");}
+["cSpend","cTop","cAgent","cWait"].forEach(i=>$(i).oninput=calc);calc();})();
+</script>`,
+  { desc: "Know what your AI costs and what it delivers. WasteZero cuts the waste without hurting quality, and charges only from the savings it can prove.", active: "/" });
 }
 
 function auditForm(error = "") {

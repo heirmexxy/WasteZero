@@ -80,6 +80,7 @@ export function loadConfig(env = process.env) {
   config.contactEmail = env.CONTACT_EMAIL || "";
 
   config.roi = { jiraHostPattern: env.JIRA_HOST_PATTERN || "" };
+  config.demoEnabled = env.DEMO_ENABLED !== "false";
 
   // Card billing.
   config.billing = {

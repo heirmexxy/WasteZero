@@ -21,8 +21,8 @@ function teams(config) {
   return layout("WasteZero for Teams · AI budgets for every employee", `
 <span class="tag">WasteZero for Teams</span>
 <h1 style="margin-top:10px">AI budgets for every employee, without slowing anyone down</h1>
-<p class="muted" style="font-size:18px;max-width:680px">Coding agents and AI assistants can cost thousands of dollars a month per person. Salesforce now gives every role a monthly token budget, Coinbase caps weekly AI spend by role and JPMorgan limits Claude Code per engineer. WasteZero gives your company the same controls on day one, and moves routine work to cheaper models automatically so people stay under budget.</p>
-<div class="row" style="margin:18px 0 8px"><a class="btn" href="/signup">Set up WasteZero for Teams</a><a class="btn alt" href="/signin">Already a customer? Sign in</a></div>
+<p class="lead">Coding agents and AI assistants can cost thousands of dollars a month per person. More and more large companies now set a monthly AI budget for every role. WasteZero gives your company the same controls from day one, and moves routine work to cheaper models automatically so people stay under budget.</p>
+<div class="row" style="margin:18px 0 8px"><a class="btn" href="/signup">Set up WasteZero for Teams</a><a class="btn alt" href="/demo">See it in the live demo</a></div>
 <p class="small muted">Then open <strong>WasteZero for Teams</strong> in your dashboard.</p>
 
 <h2>How it works</h2>
@@ -34,7 +34,7 @@ function teams(config) {
 </div>
 
 <h2>Built in</h2>
-<div class="grid">
+<div class="grid3">
 <div class="card"><h3>Approval chain</h3><p class="small muted">Need more? Up to +20% goes to the person's manager's manager. Up to 3× needs an ROI note and one level higher. Above that, an executive and finance. Approvers decide from a link in their email. Extra budget expires and comes back for review.</p></div>
 <div class="card"><h3>Automatic savings</h3><p class="small muted">Answer reuse, prompt caching and tested cheaper models apply to every request. You don't have to ask people to "match the model to the task".</p></div>
 <div class="card"><h3>Privacy mode</h3><p class="small muted">For works-council countries: managers see team totals only, never one person's spend.</p></div>

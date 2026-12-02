@@ -30,7 +30,7 @@ test("every page has the header with a way back and a sign-in link; legal and do
   for (const p of ["/", "/signup", "/signin", "/audit", "/pricing", "/docs", "/privacy", "/terms"]) {
     const r = await raw(s, "GET", p);
     assert.equal(r.status, 200, p);
-    assert.match(r.text, /<a class="brand" href="\/"><img src="\/brand\/wastezero-logo.svg" alt="WasteZero"/, p);
+    assert.match(r.text, /<a class="brand" href="\/"[^>]*><img src="\/brand\/wastezero-logo.svg" alt="WasteZero"/, p);
     assert.match(r.text, /href="\/signin"/, p);
   }
   assert.match((await raw(s, "GET", "/signup")).text, /Already have an account\? <a href="\/signin">/);
@@ -306,5 +306,27 @@ test("admin signs in by emailed link to the founder email; other emails get the 
   await raw(s, "POST", "/signin", { form: { email: "ops@acme.test" } });
   const cl = (await s.ctx.outbox.all()).find((m) => m.kind === "signin").text.match(/token=(\S+)/)[1];
   assert.equal((await raw(s, "GET", "/console/signin/verify?token=" + cl)).status, 400);
+  await s.close();
+});
+
+test("the live demo: sample data, read-only, hidden from real numbers, and it can't send traffic", async () => {
+  const s = await setup();
+  const r = await raw(s, "GET", "/demo");
+  assert.equal(r.status, 303);
+  const cookie = cookieOf(r);
+  const page = await raw(s, "GET", "/app", { cookie });
+  assert.match(page.text, /live demo/);
+  const o = (await raw(s, "GET", "/app/api/overview", { cookie })).json;
+  assert.ok(o.demo && o.month.requests > 0 && o.daily.length === 30 && o.bySavingsMethod.length >= 3);
+  assert.ok((await raw(s, "GET", "/app/api/insights", { cookie })).json.roi.company.prs > 0);
+  const w = await raw(s, "PATCH", "/app/api/settings", { cookie, body: { minQuality: 0.5 }, headers: { "x-wz-ui": "1" } });
+  assert.equal(w.status, 403); assert.match(w.json.error, /live demo/);
+  assert.equal((await raw(s, "POST", "/app/api/rules/r_demo_route3/approve", { cookie, headers: { "x-wz-ui": "1" } })).status, 403);
+  // hidden from real numbers
+  assert.equal((await s.call("GET", "/stats")).json.customers, 1, "only the real customer (Acme) counts");
+  assert.ok(!(await s.ctx.events.all()).some((e) => e.tenantId === "t_demo_northwind"), "sample events never reach the event log");
+  const report = await s.app.runOperator();
+  assert.ok(!JSON.stringify(report).includes("t_demo_northwind"));
+  assert.equal(s.ctx.tenants.get("t_demo_northwind").keys.length, 0, "no key: the demo can't send traffic");
   await s.close();
 });

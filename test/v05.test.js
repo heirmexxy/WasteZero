@@ -35,7 +35,7 @@ test("home page, stats and audit page are public HTML/JSON", async () => {
   const s = await customer();
   const home = await s.call("GET", "/");
   assert.equal(home.status, 200);
-  assert.match(home.text, /Find where your AI money leaks/);
+  assert.match(home.text, /Make every AI dollar work harder/);
   assert.equal((await s.call("GET", "/audit")).status, 200);
   const stats = await s.call("GET", "/stats");
   assert.equal(stats.json.customers, 1);
