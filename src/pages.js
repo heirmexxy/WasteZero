@@ -110,6 +110,8 @@ except (openai.APIConnectionError, openai.APITimeoutError):
 <tr><td><code>X-WasteZero-Session</code></td><td>Name an agent run, so the circuit breaker can pause just that run (Claude Code's own session id is picked up automatically)</td></tr>
 <tr><td><code>X-WasteZero-Callback</code></td><td>Deferred requests only: an HTTPS address that receives the result</td></tr>
 <tr><td><code>X-WasteZero-Task</code></td><td>Groups the calls that make up one piece of work (a conversation, a code change, a document) into a task, for its AI Cost Receipt</td></tr>
+<tr><td><code>X-WasteZero-Span</code>, <code>X-WasteZero-Parent-Span</code></td><td>Agents: the step a call belongs to, and the step that started it (for sub-agents). Builds the execution tree</td></tr>
+<tr><td><code>X-WasteZero-Agent</code>, <code>X-WasteZero-Step</code></td><td>Agents: which agent made the call, and a short label for the step</td></tr>
 <tr><td><code>X-WasteZero-Task-Type</code></td><td>What kind of work it is, e.g. <code>support-resolution</code>: cost per successful outcome is shown per type</td></tr>
 </table>
 <p class="small muted" style="margin-top:12px">Every answer carries <code>X-WasteZero-Overhead-Ms</code>, the delay WasteZero added.</p>
@@ -122,6 +124,14 @@ curl ${base}/v1/receipts/WZR-AB12-000042 -H "Authorization: Bearer wz_..."
 curl ${base}/v1/receipts/WZR-AB12-000042/verify -H "Authorization: Bearer wz_..."
 curl ${base}/v1/unit-economics?days=30 -H "Authorization: Bearer wz_..."</pre>
 <p class="small muted">Send up to 1,000 outcomes at once as <code>{"outcomes":[...]}</code>. Tasks without an outcome are sealed after a day without new calls. Receipts never contain prompts or answers.</p>
+<h2 id="runs">Agent runs: the execution tree</h2>
+<p>For agents, add a span to each call. WasteZero draws the run as a tree (orchestrator, sub-agents, steps), shows when each step ran and what it cost on its own and with its sub-steps, and reads which tools the model called and whether their results were failures. It flags a step stuck retrying a failing tool, identical calls sent again and again, a prompt that keeps growing, and one step taking most of the cost.</p>
+<pre>curl ${base}/v1/chat/completions -H "Authorization: Bearer wz_..." -H "Content-Type: application/json" \
+  -H "X-WasteZero-Task: run-1842" -H "X-WasteZero-Span: research-2" -H "X-WasteZero-Parent-Span: plan" \
+  -H "X-WasteZero-Agent: researcher" -H "X-WasteZero-Step: Search sources" -d '{"model":"wz/balanced","messages":[...]}'
+curl ${base}/v1/tasks/run-1842/trace -H "Authorization: Bearer wz_..."
+curl ${base}/v1/runs?days=7 -H "Authorization: Bearer wz_..."</pre>
+<p class="small muted">Only tool names and counts are kept, never their arguments or results. Runs are under <em>Agent runs</em> in the dashboard.</p>
 <h2>Company allowlists</h2>
 <p>Set <code>allowedProviders</code> and <code>allowedModels</code> (with <code>*</code> wildcards, e.g. <code>claude-*</code>) in your settings. Requests for anything else are refused, and WasteZero never routes to a model outside the list.</p>
 <h2 id="managed">One API, every model: managed models and the prepaid wallet</h2>

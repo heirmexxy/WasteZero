@@ -3,6 +3,7 @@ import { firewall, firewallRecord } from "./firewall.js";
 import { sanitizeTaskId, sanitizeTaskType } from "./receipts.js";
 import { allowedBy } from "./tenants.js";
 import { resolveProvider } from "./providers.js";
+import { spanFields, toolFields } from "./traces.js";
 
 /**
  * Checks every request gets before it leaves for a provider (after budgets):
@@ -13,6 +14,7 @@ import { resolveProvider } from "./providers.js";
 export function shieldRequest(ctx, tenant, req, body) {
   const extra = (req.wzTeam ||= {});
   const taskId = sanitizeTaskId(req.headers["x-wastezero-task"]);
+  Object.assign(extra, spanFields(req), toolFields(body, null));
   if (taskId) { extra.taskId = taskId; const tt = sanitizeTaskType(req.headers["x-wastezero-task-type"]); if (tt) extra.taskType = tt; }
   // Company allowlists: the requested model and its provider must be permitted.
   const { provider } = resolveProvider(ctx.config, { model: body.model, header: req.headers["x-wastezero-provider"] });

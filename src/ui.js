@@ -92,6 +92,14 @@ tr:last-child td{border-bottom:0}tbody tr:hover,table tr:hover td{background:#fc
 .side{display:grid;grid-template-columns:1fr 1fr;gap:10px}.side>div{background:var(--soft);border-radius:10px;padding:12px;font-size:13px;white-space:pre-wrap;max-height:220px;overflow:auto}
 .notice{background:var(--warn-bg);border-radius:12px;padding:13px 16px;margin:12px 0;border:1px solid #f1e2b4}
 .notice.info{background:var(--blue-bg);border-color:#d5e0fa}.notice.good{background:var(--accent-bg);border-color:#cfe8dc}
+.notice.bad{background:var(--bad-bg);border-color:#f3cfc7}
+.wf{border-top:1px solid var(--line)}
+.wf-row{display:grid;grid-template-columns:minmax(160px,2fr) 3fr 92px;gap:12px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.wf-row:hover{background:#f6f7f3}.wf-row.flagged .wf-name strong{color:var(--bad)}
+.wf-bar{position:relative;height:10px;background:#eef0ec;border-radius:6px}
+.wf-bar span{position:absolute;top:0;bottom:0;background:var(--accent);border-radius:6px;min-width:3px}.wf-bar span.hot{background:#c2410c}
+.wf-cost{text-align:right;font-variant-numeric:tabular-nums}.wf-calls{padding:4px 0 12px}
+@media(max-width:640px){.wf-row{grid-template-columns:1fr 84px}.wf-bar{grid-column:1/-1;order:3}}
 .hidden{display:none}
 details>summary{cursor:pointer}
 .faq details{border-bottom:1px solid var(--line);padding:14px 0}.faq summary{font-weight:650;list-style:none;display:flex;justify-content:space-between;gap:12px}

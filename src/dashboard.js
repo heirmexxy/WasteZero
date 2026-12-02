@@ -99,7 +99,7 @@ export async function handleApp(ctx, req, res, url) {
   const fresh = () => ctx.tenants.get(tenant.id);
   if (api === "/teams" || api.startsWith("/teams/")) return handleTeamsApi(ctx, req, res, fresh(), api, { json, readJson });
   if (api === "/wallet" || api.startsWith("/wallet/")) return handleWalletApi(ctx, req, res, fresh(), api, { json, readJson });
-  if (/^\/(security|insights|receipts)(\.csv|\/|$)/.test(api)) return handleInsightsApi(ctx, req, res, fresh(), api, url, { json, readJson });
+  if (/^\/(security|insights|receipts|runs)(\.csv|\/|$)/.test(api)) return handleInsightsApi(ctx, req, res, fresh(), api, url, { json, readJson });
 
   if (m === "GET" && api === "/overview") return json(res, 200, await overview(ctx, tenant));
   if (m === "GET" && api === "/waste") return json(res, 200, wasteReport({ events: await ctx.events.all(), tenant, config: ctx.config, rules: ctx.rules }));
@@ -211,7 +211,7 @@ const NAV = `<a href="/app">Dashboard</a><a href="/docs">Docs</a><a href="/signo
 const SECTIONS = [
   ["Overview", [["overview", "home", "Overview"], ["receipts", "receipt", "Receipts & outcomes"], ["savings", "cut", "Savings & waste"], ["approvals", "approve", "Approvals"]]],
   ["Spend control", [["teams", "users", "WasteZero for Teams"], ["settings", "sliders", "Protection & settings"], ["security", "shield", "Security"]]],
-  ["Insights", [["insights", "chart", "Insights"], ["profit", "coins", "Profit per customer"]]],
+  ["Insights", [["runs", "spark", "Agent runs"], ["insights", "chart", "Insights"], ["profit", "coins", "Profit per customer"]]],
   ["Account", [["wallet", "coins", "Wallet & models"], ["keys", "key", "API keys"], ["billing", "card", "Billing"], ["setup", "plug", "Setup"]]]
 ];
 
@@ -224,7 +224,7 @@ function appPage(ctx, tenant) {
 <div class="app"><aside class="sidenav" id="nav">${nav}</aside>
 <section><div class="page-head"><div><div class="eyebrow" id="crumb">Overview</div><h1 id="title">${tenant.name.replace(/[<>&"]/g, "")}</h1></div><span id="pausebox"></span></div>
 <div id="view"><p class="muted">Loading…</p></div></section></div>
-<script src="/app/charts.js"></script><script src="/app/teams.js"></script><script src="/app/insights.js"></script><script src="/app/receipts.js"></script><script src="/app/wallet.js"></script>`, { nav: NAV, script: appScript(base), wide: true, banner });
+<script src="/app/charts.js"></script><script src="/app/teams.js"></script><script src="/app/insights.js"></script><script src="/app/receipts.js"></script><script src="/app/wallet.js"></script><script src="/app/runs.js"></script>`, { nav: NAV, script: appScript(base), wide: true, banner });
 }
 
 function appScript(base) {
@@ -252,6 +252,7 @@ R.security=()=>window.WZSecurity({view,api,esc,table,when});
 R.insights=()=>window.WZInsights({view,api,esc,table,when});
 R.receipts=()=>window.WZReceipts({view,api,esc,table,when});
 R.wallet=()=>window.WZWallet({view,api,esc,table,when});
+R.runs=()=>window.WZRuns({view,api,esc,table,when});
 R.overview=async()=>{const o=await api("/overview");pausebox(o);window.WZOverview({view,esc,usd,table,when,tab},o);
  if(!o.firstRequestAt&&!o.demo)setTimeout(()=>{if(location.hash==="#overview"||!location.hash)tab("overview")},8000);};
 R.savings=async()=>{const w=await api("/waste");
@@ -316,5 +317,5 @@ R.setup=async()=>{const o=await api("/overview");
  '<h2>2. Or Claude, with the Anthropic SDK</h2><pre>from anthropic import Anthropic\\nclient = Anthropic(base_url="'+esc(BASE)+'", api_key="wz_...",\\n                   default_headers={"X-Upstream-Authorization": "sk-ant-..."})</pre>'+
  '<h2>3. Test from a terminal</h2><pre>curl '+esc(BASE)+'/v1/chat/completions \\\\\\n  -H "Authorization: Bearer wz_..." \\\\\\n  -H "X-Upstream-Authorization: Bearer sk-..." \\\\\\n  -H "content-type: application/json" \\\\\\n  -d \\'{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}\\'</pre><p class="small"><a href="/docs">Full docs</a></p>';
  if(!o.firstRequestAt)setTimeout(()=>{if(location.hash==="#setup")tab("setup")},8000);};
-tab((location.hash||"#overview").slice(1));`;
+tab((location.hash||"#overview").slice(1).split("/")[0]);`;
 }

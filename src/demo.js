@@ -162,6 +162,37 @@ export function demoEvents(now = Date.now()) {
       const c = cost("gpt-4o", inTok, 0, out);
       events.push(base({ timestamp: new Date(dayStart + (14 + rand() * 2) * 3600_000).toISOString(), provider: "openai", format: "openai", tag: "weekly-eval", requestedModel: "gpt-4o", servedModel: "gpt-4o", promptTokens: inTok, cachedTokens: 0, completionTokens: out, actualCostUsd: r2(c), baselineCostUsd: r2(c), savingsUsd: 0, optimization: null }));
     }
+    // 7) Research agent (last week): orchestrator → researchers (sub-agents with tools) → writer → reviewer
+    if (d >= 35 - 7) for (let k = 0, n = Math.round(7 * (0.5 + weekday * 0.5)); k < n; k++) {
+      const taskId = `run-${d}-${k}`, t0 = dayStart + (8 + rand() * 10) * 3600_000;
+      let t = t0;
+      const loop = rand() < 0.18, bloat = !loop && rand() < 0.15;
+      const call = (span, parent, agent, step, model, inTok, out, extra = {}) => {
+        const c = cost(model, inTok, 0, out), lat = Math.round(1200 + rand() * 5000);
+        events.push(base({ timestamp: new Date(t).toISOString(), latencyMs: lat, provider: model.startsWith("claude") ? "anthropic" : "openai", format: model.startsWith("claude") ? "anthropic" : "openai", tag: "research-agent",
+          requestedModel: model, servedModel: model, promptTokens: inTok, cachedTokens: 0, completionTokens: out, actualCostUsd: r2(c), baselineCostUsd: r2(c), savingsUsd: 0, optimization: null,
+          taskId, taskType: "market-research", spanId: span, ...(parent ? { parentSpanId: parent } : {}), agent, step, fingerprint: hash(taskId + span + t), ...extra }));
+        t += lat + 400;
+      };
+      call("plan", null, "orchestrator", "Plan the research", "claude-sonnet-4-5", 6000, 1200, { toolCalls: ["delegate", "delegate", "delegate"] });
+      const topics = ["Competitors", "Pricing", "Customer reviews", "Regulation"].slice(0, 3 + Math.floor(rand() * 2));
+      topics.forEach((topic, i) => {
+        const span = `research-${i + 1}`, bad = loop && i === 1;
+        let ctxTok = 4000;
+        const steps = bad ? 11 : 2 + Math.floor(rand() * 3);
+        for (let j = 0; j < steps; j++) {
+          const failing = bad && j >= 2;
+          ctxTok += bloat && i === 0 ? 9000 + rand() * 6000 : 1500 + rand() * 1500;
+          call(span, "plan", "researcher", `Research: ${topic}`, "gpt-4o", Math.round(ctxTok), Math.round(300 + rand() * 400), {
+            toolCalls: [j % 2 ? "fetch_page" : "web_search"], ...(j ? { toolResults: 1 } : {}), ...(failing ? { toolErrors: 1, toolErrorNames: ["fetch_page"], toolCalls: ["fetch_page"], fingerprint: hash(taskId + "loop") } : {}) });
+        }
+      });
+      call("write", "plan", "writer", "Write the report", "claude-sonnet-4-5", Math.round(18000 + rand() * 12000), Math.round(2500 + rand() * 2000));
+      call("review", "write", "reviewer", "Check facts and tone", "gpt-4o-mini", Math.round(9000 + rand() * 4000), 600, { toolCalls: ["cite_check"] });
+      call("write", "plan", "writer", "Write the report", "claude-sonnet-4-5", Math.round(22000 + rand() * 8000), Math.round(1500 + rand() * 1500), { toolResults: 1 });
+      const ok = !loop || rand() < 0.5;
+      outcomes.push({ tenantId: DEMO_ID, taskId, taskType: "market-research", at: new Date(t + 30_000).toISOString(), success: ok, valueUsd: ok ? 40 : 0, humanMinutesSaved: ok ? 90 : 0, quality: null, note: null });
+    }
     // a runaway agent session, caught by the circuit breaker, 9 days ago
     if (d === 26) {
       const p = people[5];

@@ -8,6 +8,7 @@ import { batchableReport, BATCH_DISCOUNT } from "./deferred.js";
 import { economics } from "./economics.js";
 import { benchmarks, demoBenchmarks } from "./benchmarks.js";
 import { normalizePolicy } from "./tenants.js";
+import { listRuns, buildTrace } from "./traces.js";
 import { unitEconomics, outcomesFor, sealedReceipts, verifyReceipt, verifyChain, receiptsCsv, tasksFrom, buildReceipt } from "./receipts.js";
 import { signToken, verifyToken } from "./tokens.js";
 import { receiptHtml } from "./receipt-view.js";
@@ -35,6 +36,16 @@ export async function handleInsightsApi(ctx, req, res, tenant, api, url, { json,
     ctx.breaker.resume(b.key);
     await note(ctx, { actor: `customer:${tenant.id}`, action: "session_resumed", tenantId: tenant.id, message: "Session resumed from the dashboard" });
     return json(res, 200, { paused: ctx.breaker.paused(tenant.id) });
+  }
+  // ---- agent runs (execution trees)
+  if (m === "GET" && api === "/runs") {
+    return json(res, 200, listRuns(await ctx.events.all(), tenant.id, { days: Math.min(30, Number(url.searchParams.get("days")) || 7) }));
+  }
+  if (m === "GET" && api.startsWith("/runs/")) {
+    const taskId = decodeURIComponent(api.slice(6));
+    const task = tasksFrom(await ctx.events.all(), tenant.id).get(taskId);
+    if (!task) return json(res, 404, { error: "No calls seen for this run" });
+    return json(res, 200, buildTrace(task.events, { taskId }));
   }
   // ---- tasks, outcomes and receipts
   if (m === "GET" && api === "/receipts") {

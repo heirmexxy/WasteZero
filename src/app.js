@@ -20,6 +20,7 @@ import { collect, cardSetupUrl } from "./collections.js";
 import { Prospects, runProspecting, importDomains, draftEmail } from "./prospecting.js";
 import { handlePublic, PUBLIC_PATHS } from "./public.js";
 import { SpendMeter, LoopDetector, checkRequest, meterAndCheck } from "./guard.js";
+import { toolCallsOf, buildTrace } from "./traces.js";
 import { WalletLedger, walletGate, walletCharge, autoModelFor, walletView, credit, walletOf } from "./wallet.js";
 import { teamsGate, storedProviderKeys } from "./teams.js";
 import { shieldRequest } from "./shield.js";
@@ -300,6 +301,17 @@ async function handle(ctx, req, res) {
     if (!task) return send(res, 404, { error: { message: "No calls seen for this task" } });
     return send(res, 200, { ...buildReceipt(tenant, task, (await outcomesFor(ctx, tenant.id)).get(taskId) || null, ctx.rules.forTenant(tenant.id)), status: "draft" });
   }
+  rm = p.match(/^\/v1\/tasks\/([^/]{1,100})\/trace$/);
+  if (req.method === "GET" && rm) {
+    const taskId = decodeURIComponent(rm[1]);
+    const task = tasksFrom(await ctx.events.all(), tenant.id).get(taskId);
+    if (!task) return send(res, 404, { error: { message: "No calls seen for this task" } });
+    return send(res, 200, buildTrace(task.events, { taskId }));
+  }
+  if (req.method === "GET" && p === "/v1/runs") {
+    const { listRuns } = await import("./traces.js");
+    return send(res, 200, listRuns(await ctx.events.all(), tenant.id, { days: Math.min(30, Number(url.searchParams.get("days")) || 7), limit: Math.min(500, Number(url.searchParams.get("limit")) || 100) }));
+  }
   if (req.method === "GET" && p === "/v1/unit-economics") return send(res, 200, unitEconomics(tenant, await ctx.events.all(), await outcomesFor(ctx, tenant.id), { days: Math.min(90, Number(url.searchParams.get("days")) || 30) }));
   if (req.method === "GET" && /^\/v1\/deferred\/dj_[a-f0-9]+$/.test(p)) {
     const job = ctx.deferred.get(p.split("/").pop());
@@ -554,7 +566,7 @@ async function handleChat(ctx, req, res, tenant) {
   const overheadMs = Math.max(0, Date.now() - receivedAt - upstreamMs);
   const servedModel = data?.model || decision.effectiveModel;
   const event = { ...meta, servedModel, ...costs(ctx, meta, servedModel, data?.usage, !!decision.routeRule, ok, { provider }), status,
-    finishReason: data?.choices?.[0]?.finish_reason ?? null, latencyMs: Date.now() - started, overheadMs };
+    finishReason: data?.choices?.[0]?.finish_reason ?? null, ...toolCallsOf(data), latencyMs: Date.now() - started, overheadMs };
   if (ok && decision.cacheRule) ctx.cache.set(tenant.id, fp, { data }, tenant.policy.cacheTtlSec);
   try { meterAndCheck(ctx, event); } catch (error) { ctx.log.error("spend check failed:", error.message); }
   // Answer the customer first; bookkeeping must never turn a paid answer into an error.
@@ -635,7 +647,7 @@ async function handleOffer(ctx, req, res, tenant, body, receivedAt) {
     promptTokens: t.prompt, cachedTokens: t.cached, completionTokens: t.completion, totalTokens: t.prompt + t.completion,
     actualCostUsd: actual, baselineCostUsd: o.reference ? actual : baselineCost, savingsUsd: savings,
     optimization: ok && !o.reference ? "offer" : null, failovers: tried.length - 1,
-    status: ok ? upstream.status : (data === null && upstream.ok ? 502 : upstream.status), finishReason: data?.choices?.[0]?.finish_reason ?? null,
+    status: ok ? upstream.status : (data === null && upstream.ok ? 502 : upstream.status), finishReason: data?.choices?.[0]?.finish_reason ?? null, ...toolCallsOf(data),
     latencyMs: upstreamMs, overheadMs };
   try { meterAndCheck(ctx, event); } catch (error) { ctx.log.error("spend check failed:", error.message); }
   send(res, event.status, data ?? { error: { message: "Provider returned a non-JSON response" } }, {
@@ -838,7 +850,7 @@ async function handleMessages(ctx, req, res, tenant) {
   const overheadMs = Math.max(0, Date.now() - receivedAt - upstreamMs);
   const servedModel = data?.model || decision.effectiveModel;
   const event = { ...meta, servedModel, ...costs(ctx, meta, servedModel, data?.usage, !!decision.routeRule, ok, { format: "anthropic", provider, promptCached }), status,
-    finishReason: finishReasonOf(data?.stop_reason), latencyMs: Date.now() - started, overheadMs };
+    finishReason: finishReasonOf(data?.stop_reason), ...toolCallsOf(data, "anthropic"), latencyMs: Date.now() - started, overheadMs };
   if (ok && decision.cacheRule) ctx.cache.set(tenant.id, fp, { data }, tenant.policy.cacheTtlSec);
   try { meterAndCheck(ctx, event); } catch (error) { ctx.log.error("spend check failed:", error.message); }
   send(res, status, data ?? anthropicErrorBody(502, "Provider returned a non-JSON response"), { ...passthroughHeaders(upstream.headers), ...extraHeaders, "x-wastezero-overhead-ms": String(overheadMs) });
