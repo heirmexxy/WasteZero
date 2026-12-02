@@ -1,3 +1,4 @@
+import { vendorBases } from "./vendors.js";
 import { loadProviders } from "./providers.js";
 import { loadOffers, MANAGED_MODELS } from "./offers.js";
 import { DEFAULT_RATES } from "./pricing.js";
@@ -83,6 +84,7 @@ export function loadConfig(env = process.env) {
   config.contactEmail = env.CONTACT_EMAIL || "";
 
   config.roi = { jiraHostPattern: env.JIRA_HOST_PATTERN || "" };
+  config.vendors = vendorBases(env);
   config.demoEnabled = env.DEMO_ENABLED !== "false";
 
   // Card billing.

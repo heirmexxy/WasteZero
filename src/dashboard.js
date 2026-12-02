@@ -105,7 +105,7 @@ export async function handleApp(ctx, req, res, url) {
   const fresh = () => ctx.tenants.get(tenant.id);
   if (api === "/teams" || api.startsWith("/teams/")) return handleTeamsApi(ctx, req, res, fresh(), api, { json, readJson });
   if (api === "/wallet" || api.startsWith("/wallet/")) return handleWalletApi(ctx, req, res, fresh(), api, { json, readJson });
-  if (/^\/(security|insights|receipts|runs)(\.csv|\/|$)/.test(api)) return handleInsightsApi(ctx, req, res, fresh(), api, url, { json, readJson });
+  if (/^\/(security|insights|receipts|runs|subscriptions)(\.csv|\/|$)/.test(api)) return handleInsightsApi(ctx, req, res, fresh(), api, url, { json, readJson });
 
   if (m === "GET" && api === "/overview") return json(res, 200, await overview(ctx, tenant));
   if (m === "GET" && api === "/waste") return json(res, 200, wasteReport({ events: await ctx.events.all(), tenant, config: ctx.config, rules: ctx.rules }));
@@ -216,7 +216,7 @@ function telegramInfo(ctx, tenant) {
 const NAV = `<a href="/app">Dashboard</a><a href="/docs">Docs</a><a href="/signout">Sign out</a>`;
 const SECTIONS = [
   ["Overview", [["overview", "home", "Overview"], ["receipts", "receipt", "Receipts & outcomes"], ["savings", "cut", "Savings & waste"], ["approvals", "approve", "Approvals"]]],
-  ["Spend control", [["teams", "users", "WasteZero for Teams"], ["settings", "sliders", "Protection & settings"], ["security", "shield", "Security"]]],
+  ["Spend control", [["teams", "users", "WasteZero for Teams"], ["subscriptions", "card", "Subscriptions & shadow AI"], ["settings", "sliders", "Protection & settings"], ["security", "shield", "Security"]]],
   ["Insights", [["runs", "spark", "Agent runs"], ["insights", "chart", "Insights"], ["profit", "coins", "Profit per customer"]]],
   ["Account", [["wallet", "coins", "Wallet & models"], ["keys", "key", "API keys"], ["billing", "card", "Billing"], ["setup", "plug", "Setup"]]]
 ];
@@ -230,7 +230,7 @@ function appPage(ctx, tenant) {
 <div class="app"><aside class="sidenav" id="nav">${nav}</aside>
 <section><div class="page-head"><div><div class="eyebrow" id="crumb">Overview</div><h1 id="title">${tenant.name.replace(/[<>&"]/g, "")}</h1></div><span id="pausebox"></span></div>
 <div id="view"><p class="muted">Loading…</p></div></section></div>
-<script src="/app/charts.js"></script><script src="/app/teams.js"></script><script src="/app/insights.js"></script><script src="/app/receipts.js"></script><script src="/app/wallet.js"></script><script src="/app/runs.js"></script>`, { nav: NAV, script: appScript(base), wide: true, banner });
+<script src="/app/charts.js"></script><script src="/app/teams.js"></script><script src="/app/insights.js"></script><script src="/app/receipts.js"></script><script src="/app/wallet.js"></script><script src="/app/runs.js"></script><script src="/app/subscriptions.js"></script>`, { nav: NAV, script: appScript(base), wide: true, banner });
 }
 
 function appScript(base) {
@@ -259,6 +259,7 @@ R.insights=()=>window.WZInsights({view,api,esc,table,when});
 R.receipts=()=>window.WZReceipts({view,api,esc,table,when});
 R.wallet=()=>window.WZWallet({view,api,esc,table,when});
 R.runs=()=>window.WZRuns({view,api,esc,table,when});
+R.subscriptions=()=>window.WZSubs({view,api,esc,table,when});
 R.overview=async()=>{const o=await api("/overview");pausebox(o);window.WZOverview({view,esc,usd,table,when,tab},o);
  if(!o.firstRequestAt&&!o.demo)setTimeout(()=>{if(location.hash==="#overview"||!location.hash)tab("overview")},8000);};
 R.savings=async()=>{const w=await api("/waste");

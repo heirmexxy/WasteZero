@@ -285,6 +285,13 @@ export function demoContext(ctx, sandboxId = null) {
   if (tenant) {
     tenant.wallet = { enabled: true, balanceUsd: 412.37, autoTopUp: { enabled: true, belowUsd: 100, amountUsd: 500 }, lowAlertUsd: 150, lastTopUpAt: new Date(Date.now() - 9 * DAY).toISOString() };
     tenant.billing = { ...(tenant.billing || {}), status: "card_on_file", cardBrand: "visa", cardLast4: "4242" };
+    const iso = (d) => new Date(Date.now() - d * DAY).toISOString();
+    tenant.org.vendors = { cursor: { key: { hint: "…k9Qe" } }, copilot: { org: "northwind", token: { hint: "…a1F2" } }, openai: { key: { hint: "…admin" } }, anthropic: { key: { hint: "…admin" } } };
+    tenant.org.vendorSync = { at: iso(0.2), errors: {},
+      cursor: { seats: [...PEOPLE.slice(0, 10).map(([email], i) => ({ who: email, role: i === 0 ? "owner" : "member", lastActiveAt: [7, 9].includes(i) ? (i === 7 ? iso(41) : null) : iso(i % 3) })),
+        { who: "contractor.felix@northwind.example", role: "member", lastActiveAt: iso(64) }, { who: "intern2025@northwind.example", role: "member", lastActiveAt: null }] },
+      copilot: { seats: PEOPLE.slice(0, 10).filter((p) => p[5]).map(([, , , , , gh], i) => ({ who: gh, plan: "business", lastActiveAt: [3, 8].includes(i) ? iso(52) : iso(1 + (i % 4)), since: iso(200), cancelling: false })) },
+      openai: { spend30dUsd: 2140.55 }, anthropic: { spend30dUsd: 3988.2, claudeCode: [{ who: "tobi@northwind.example", sessions: 61, costUsd: 212.4 }, { who: "key:ops-bot", sessions: 140, costUsd: 388 }, { who: "nkem@northwind.example", sessions: 23, costUsd: 96.1 }, { who: "felix.c@agency.example", sessions: 9, costUsd: 31.75 }] } };
     tenant.policy.autoModels = { "*": "wz/balanced", "search-answers": "wz/fast", "contract-review": "wz/best" };
   }
   const ledger = [
@@ -346,7 +353,7 @@ export function sandboxBlocked(api, method) {
   if (method === "GET") return null;
   if (api === "/card-link") return "Adding a card is switched off in the demo. Everything else works: try topping up the wallet.";
   if (api === "/keys" || api.startsWith("/keys/")) return "API keys are switched off in the demo. Create a free account to get a real key.";
-  if (api === "/teams/provider-keys" || api === "/insights/integrations" || api === "/insights/roi/sync") return "Connecting real accounts is switched off in the demo.";
+  if (api === "/teams/provider-keys" || api === "/insights/integrations" || api === "/insights/roi/sync" || api.startsWith("/subscriptions/")) return "Connecting real accounts is switched off in the demo.";
   if (api === "/teams/invite-all" || /\/share$/.test(api)) return "Emails and share links are switched off in the demo.";
   return null;
 }

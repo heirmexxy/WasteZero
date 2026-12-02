@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { sweepTeams } from "./teams.js";
 import { syncAllRoi } from "./roi.js";
+import { syncAllVendors } from "./vendors.js";
 import { creditsCheck, creditBias } from "./credits.js";
 import { marginCheck } from "./economics.js";
 import { submitDeferred, pollDeferred, pruneDeferred } from "./deferred.js";
@@ -155,6 +156,7 @@ export async function runOperator(ctx, { now = new Date() } = {}) {
   // 5b. WasteZero for Teams: end extra budgets that have expired, and ask for a review.
   try { const n = await sweepTeams(ctx, now); if (n) report.teams = { expired: n }; } catch (error) { ctx.log.error("teams sweep failed:", error.message); }
   try { const n = await syncAllRoi(ctx, now); if (n) report.roi = { synced: n }; } catch (error) { ctx.log.error("ROI sync failed:", error.message); }
+  try { const n = await syncAllVendors(ctx, +now); if (n) report.vendors = { synced: n }; } catch (error) { ctx.log.error("vendor sync failed:", error.message); }
   // Prepaid credit at risk, customers' own margins, and the deferred (batch) queue.
   try {
     const events = await ctx.events.all();

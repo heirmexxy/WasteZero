@@ -10,6 +10,7 @@ import { benchmarks, demoBenchmarks } from "./benchmarks.js";
 import { normalizePolicy } from "./tenants.js";
 import { listRuns, buildTrace } from "./traces.js";
 import { residencyReport } from "./residency.js";
+import { vendorReport, setVendors, vendorsView, syncVendors } from "./vendors.js";
 import { unitEconomics, outcomesFor, sealedReceipts, verifyReceipt, verifyChain, receiptsCsv, tasksFrom, buildReceipt } from "./receipts.js";
 import { signToken, verifyToken } from "./tokens.js";
 import { receiptHtml } from "./receipt-view.js";
@@ -38,6 +39,21 @@ export async function handleInsightsApi(ctx, req, res, tenant, api, url, { json,
     ctx.breaker.resume(b.key);
     await note(ctx, { actor: `customer:${tenant.id}`, action: "session_resumed", tenantId: tenant.id, message: "Session resumed from the dashboard" });
     return json(res, 200, { paused: ctx.breaker.paused(tenant.id) });
+  }
+  // ---- subscriptions and shadow AI (vendor admin APIs)
+  if (m === "GET" && api === "/subscriptions") return json(res, 200, vendorReport(tenant, await ctx.events.all()));
+  if (m === "PUT" && api === "/subscriptions/connections") {
+    let b; try { b = await readJson(req); } catch (e) { return json(res, 400, { error: e.message }); }
+    try { setVendors(ctx.config, tenant, b); } catch (e) { return json(res, 400, { error: e.message }); }
+    await ctx.tenants.doc.save();
+    await note(ctx, { actor: `customer:${tenant.id}`, action: "vendors", tenantId: tenant.id, message: `Subscription connections updated: ${Object.keys(b).join(", ")}` });
+    return json(res, 200, vendorsView(tenant));
+  }
+  if (m === "POST" && api === "/subscriptions/sync") {
+    const last = tenant.org?.vendorSync?.at;
+    if (last && Date.now() - Date.parse(last) < 60_000) return json(res, 429, { error: "Synced less than a minute ago" });
+    await syncVendors(ctx, tenant);
+    return json(res, 200, vendorReport(tenant, await ctx.events.all()));
   }
   // ---- agent runs (execution trees)
   if (m === "GET" && api === "/runs") {

@@ -132,6 +132,11 @@ curl ${base}/v1/unit-economics?days=30 -H "Authorization: Bearer wz_..."</pre>
 curl ${base}/v1/tasks/run-1842/trace -H "Authorization: Bearer wz_..."
 curl ${base}/v1/runs?days=7 -H "Authorization: Bearer wz_..."</pre>
 <p class="small muted">Only tool names and counts are kept, never their arguments or results. Runs are under <em>Agent runs</em> in the dashboard.</p>
+<h2 id="subscriptions">Subscriptions and shadow AI</h2>
+<p>Connect read-only admin keys under <em>Subscriptions &amp; shadow AI</em>: Cursor (Admin API), GitHub Copilot (a token that can read Copilot seats), OpenAI (an <code>sk-admin-</code> key) and Anthropic (an Admin API key). Once a day WasteZero reads seat lists, last-activity dates and spend totals, never prompts or code, and shows:</p>
+<ul><li><strong>Idle seats:</strong> Cursor and Copilot seats nobody used in 30 days, priced at list price (change it if yours differs).</li>
+<li><strong>Spend that bypasses WasteZero:</strong> your OpenAI and Anthropic organisations' 30-day totals against what came through WasteZero on your keys. The gap has no budgets, firewall or savings.</li>
+<li><strong>Claude Code users outside WasteZero for Teams:</strong> people using Claude Code on your Anthropic Console organisation who aren't in your people list yet. Usage under personal Claude subscriptions isn't visible through this API.</li></ul>
 <h2 id="residency">Data residency</h2>
 <p>Set a region under <em>Security</em> (EU or US). Requests then go only to provider endpoints declared in that region. A call to OpenAI is moved to OpenAI's EU endpoint automatically when the server has an EU-residency key (<code>OPENAI_EU_API_KEY</code>); calls to providers with no endpoint in the region get <code>403 residency_blocked</code>. Cheaper-model routing, quality tests and managed-model failover stay in the region too. For your own regional endpoints (Azure OpenAI, Bedrock, Vertex), declare them with <code>"region"</code> in <code>PROVIDERS_JSON</code>.</p>
 <p>Tick <em>Keep no prompts or answers at all</em> to switch off answer reuse, half-price deferred jobs and kept test samples: WasteZero then holds only usage numbers (model, tokens, cost, timing). Each request's region is recorded, and the Security tab shows what share of the month's traffic stayed in region.</p>
