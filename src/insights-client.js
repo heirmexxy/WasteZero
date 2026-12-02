@@ -33,6 +33,17 @@
       if (types.length) html += table(types, [["Found", (x) => esc(x.t.replace(/_/g, " "))], ["Kind", (x) => (x.kind === "secrets" ? '<span class="tag warn">secret</span>' : x.kind === "injection" ? '<span class="tag bad">prompt injection</span>' : '<span class="tag grey">personal data</span>')], ["Count", (x) => x.count]]);
       if (fw.top.length) html += '<h3>Where it comes from</h3>' + table(fw.top, [["Person or feature", (x) => esc(x.who)], ["Requests", (x) => x.requests]]);
       html += '<p class="small"><a href="/app/api/security.csv?period=' + period + '">Download the compliance report (CSV)</a> for your auditors.</p>';
+      const so = r.sso;
+      if (so) {
+        const g = so.google || {};
+        html += '<h2>Single sign-on (Google)</h2><div class="card">' + (so.googleAvailable ? '' : '<div class="notice warn">Google sign-in isn\u2019t switched on for this WasteZero server yet. You can save settings now; they apply once it is.</div>') +
+          '<p class="small muted">Your team signs in with their Google Workspace accounts: the account email' + (so.accountEmail ? ' (' + esc(so.accountEmail) + ')' : '') + ' and the admins below get the dashboard; people in WasteZero for Teams get their own budget page.</p>' +
+          '<div class="grid"><div><label>Google Workspace domain</label><input id="ssoD" placeholder="acme.com" value="' + esc(g.domain || "") + '"></div>' +
+          '<div><label>Dashboard admins (emails, comma separated)</label><input id="ssoA" placeholder="cto@acme.com, finance@acme.com" value="' + esc((g.admins || []).join(", ")) + '"></div></div>' +
+          '<label class="check" style="margin-top:10px"><input type="checkbox" id="ssoR"' + (g.require ? " checked" : "") + '> Require Google: switch off emailed sign-in links for your company</label>' +
+          '<p class="tiny muted" style="margin:2px 0 0">Signing in with your WasteZero API key always works, so you can\u2019t lock yourself out.</p>' +
+          '<button class="btn sm" id="saveSso" style="margin-top:10px">Save</button></div>';
+      }
       const rs = r.residency;
       if (rs) {
         const RN = { eu: "EU", us: "US", cn: "China", unknown: "not declared" };
@@ -48,6 +59,7 @@
       const save = (body) => api("/settings", { method: "PATCH", body: JSON.stringify(body) }).then(render).catch((e) => alert(e.message));
       $("#saveBr").onclick = () => save({ breaker: { action: $("#brAction").value, usdPer10Min: Number($("#brUsd").value), repeatLimit: Number($("#brRep").value), pauseMinutes: Number($("#brMin").value) } });
       $("#saveFw").onclick = () => save({ firewall: { secrets: $("#fwS").value, pii: $("#fwP").value, injection: $("#fwI").value } });
+      if ($("#saveSso")) $("#saveSso").onclick = () => api("/security/sso", { method: "PUT", body: JSON.stringify({ google: { domain: $("#ssoD").value, admins: $("#ssoA").value, require: $("#ssoR").checked } }) }).then(() => render()).catch((e) => alert(e.message));
       if ($("#saveRs")) $("#saveRs").onclick = () => save({ residency: { region: $("#rsR").value, noContentStorage: $("#rsN").checked } });
       view.querySelectorAll("[data-resume]").forEach((b) => (b.onclick = () => api("/security/resume", { method: "POST", body: JSON.stringify({ key: b.dataset.resume }) }).then(render).catch((e) => alert(e.message))));
     }

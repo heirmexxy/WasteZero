@@ -85,6 +85,7 @@ export function loadConfig(env = process.env) {
 
   config.roi = { jiraHostPattern: env.JIRA_HOST_PATTERN || "" };
   config.vendors = vendorBases(env);
+  config.google = { clientId: env.GOOGLE_CLIENT_ID || "", clientSecret: env.GOOGLE_CLIENT_SECRET || "", tokenUrl: env.GOOGLE_TOKEN_URL || "" };
   config.demoEnabled = env.DEMO_ENABLED !== "false";
 
   // Card billing.

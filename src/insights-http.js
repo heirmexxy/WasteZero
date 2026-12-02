@@ -10,6 +10,7 @@ import { benchmarks, demoBenchmarks } from "./benchmarks.js";
 import { normalizePolicy } from "./tenants.js";
 import { listRuns, buildTrace } from "./traces.js";
 import { residencyReport } from "./residency.js";
+import { ssoOf, setGoogleSso, googleEnabled } from "./sso.js";
 import { vendorReport, setVendors, vendorsView, syncVendors } from "./vendors.js";
 import { unitEconomics, outcomesFor, sealedReceipts, verifyReceipt, verifyChain, receiptsCsv, tasksFrom, buildReceipt } from "./receipts.js";
 import { signToken, verifyToken } from "./tokens.js";
@@ -27,7 +28,15 @@ export async function handleInsightsApi(ctx, req, res, tenant, api, url, { json,
 
   if (m === "GET" && api === "/security") {
     const events = await ctx.events.all();
-    return json(res, 200, { firewall: firewallReport(events, tenant, period), breaker: tenant.policy.breaker, paused: ctx.breaker.paused(tenant.id), residency: residencyReport(ctx.config, tenant, events, period) });
+    return json(res, 200, { firewall: firewallReport(events, tenant, period), breaker: tenant.policy.breaker, paused: ctx.breaker.paused(tenant.id), residency: residencyReport(ctx.config, tenant, events, period),
+      sso: { google: ssoOf(tenant), googleAvailable: googleEnabled(ctx.config), accountEmail: tenant.billing?.email || null } });
+  }
+  if (m === "PUT" && api === "/security/sso") {
+    let b; try { b = await readJson(req); } catch (e) { return json(res, 400, { error: e.message }); }
+    let out; try { out = setGoogleSso(ctx.config, tenant, b.google === undefined ? null : b.google); } catch (e) { return json(res, 400, { error: e.message }); }
+    await ctx.tenants.doc.save();
+    await note(ctx, { actor: `customer:${tenant.id}`, action: "sso", tenantId: tenant.id, message: out ? `Google sign-in: domain ${out.domain || "any"}, ${out.require ? "required" : "optional"}, ${out.admins.length} dashboard admin(s)` : "Google sign-in settings removed" });
+    return json(res, 200, { google: out });
   }
   if (m === "GET" && api === "/security.csv") {
     res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="wastezero-security-${period}.csv"` });

@@ -132,6 +132,8 @@ curl ${base}/v1/unit-economics?days=30 -H "Authorization: Bearer wz_..."</pre>
 curl ${base}/v1/tasks/run-1842/trace -H "Authorization: Bearer wz_..."
 curl ${base}/v1/runs?days=7 -H "Authorization: Bearer wz_..."</pre>
 <p class="small muted">Only tool names and counts are kept, never their arguments or results. Runs are under <em>Agent runs</em> in the dashboard.</p>
+<h2 id="sso">Single sign-on with Google</h2>
+<p>People sign in with their Google account: your account email and the dashboard admins you list get the dashboard, and people in WasteZero for Teams get their own budget page. Under <em>Security</em>, set your Google Workspace domain so only accounts from it are accepted, and tick <em>Require Google</em> to switch off emailed sign-in links for your company. Signing in with your WasteZero API key always works, so you can't lock yourself out.</p>
 <h2 id="subscriptions">Subscriptions and shadow AI</h2>
 <p>Connect read-only admin keys under <em>Subscriptions &amp; shadow AI</em>: Cursor (Admin API), GitHub Copilot (a token that can read Copilot seats), OpenAI (an <code>sk-admin-</code> key) and Anthropic (an Admin API key). Once a day WasteZero reads seat lists, last-activity dates and spend totals, never prompts or code, and shows:</p>
 <ul><li><strong>Idle seats:</strong> Cursor and Copilot seats nobody used in 30 days, priced at list price (change it if yours differs).</li>

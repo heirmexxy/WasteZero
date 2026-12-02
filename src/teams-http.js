@@ -1,3 +1,5 @@
+import { googleButton } from "./accounts.js";
+import { googleEnabled, requiresGoogle } from "./sso.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { layout, sendHtml } from "./ui.js";
@@ -221,9 +223,11 @@ ${mine.length ? `<h3>Your requests</h3><table><tr><th>Amount</th><th>Status</th>
 </div>`);
 }
 
+let googleOn = false;
 const signinPage = (message = "", error = "") => layout("My AI budget · WasteZero", `
 <div style="max-width:440px"><h1>My AI budget</h1><p class="muted">For employees of companies that use WasteZero for Teams.</p>
 ${message ? `<p class="ok">${escapeHtml(message)}</p>` : ""}${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
+${googleOn ? `${googleButton("/signin/google?for=me")}<p class="small muted" style="text-align:center;margin:14px 0 4px">or</p>` : ""}
 <form method="post" action="/me/signin"><label for="e">Work email</label><input id="e" name="email" type="email" required autocomplete="email">
 <button class="btn" type="submit" style="margin-top:14px">Email me a link</button></form></div>`);
 
@@ -269,6 +273,7 @@ export async function handleTeamsPages(ctx, req, res, url) {
   }
 
   if (p === "/me/signin") {
+    googleOn = googleEnabled(ctx.config);
     if (m === "GET") return sendHtml(res, 200, signinPage());
     const ip = clientIp(req, ctx.config);
     if (limited(`me:${ip}`, 5)) return sendHtml(res, 429, signinPage("", "Too many attempts. Try again in 15 minutes."));
@@ -276,6 +281,10 @@ export async function handleTeamsPages(ctx, req, res, url) {
     const email = String(form.email || "").trim().toLowerCase();
     for (const t of ctx.tenants.list().filter((x) => !x.demo)) {
       const who = t.org?.enabled ? personByEmail(t.org, email) : null;
+      if (who && requiresGoogle(t)) {
+        await ctx.mailer.send({ kind: "team-signin", to: who.email, subject: "Your AI budget: sign in with Google", text: `${t.name} signs in with Google. See your AI budget here: ${ctx.config.publicBaseUrl}/signin/google?for=me` });
+        break;
+      }
       if (who) {
         await ctx.mailer.send({ kind: "team-signin", to: who.email, subject: "Your AI budget link", text: `See your AI budget at ${t.name}, ask for more or get your key (link valid 1 hour): ${meLink(ctx, t, who, 3600)}` });
         break;
