@@ -55,11 +55,12 @@ function landing(stats) {
 <span class="eyebrow">${icon("spark", 15)} AI cost intelligence</span>
 <h1>Make every AI dollar work harder.</h1>
 <p class="lead">Know what your AI costs and what it delivers. WasteZero cuts the waste without hurting quality, and charges only from the savings it can prove.</p>
-<div class="row"><a class="btn lg" href="/demo">Open the live demo ${icon("arrow", 17)}</a><a class="btn alt lg" href="/audit">Free waste audit</a></div>
+<div class="row"><a class="btn lg" href="/demo">Try the live demo ${icon("arrow", 17)}</a><a class="btn alt lg" href="/audit">Free waste audit</a></div>
 <p class="small muted">The audit takes five minutes and never touches your traffic. Connecting is a one-line change.</p>
 </div>
-<a href="/demo" style="display:block;border-radius:16px;overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow-lg);background:#fff" aria-label="Open the live demo">
-<img src="/brand/screen-overview.png" alt="The WasteZero dashboard: spend with and without WasteZero, savings by method, and cost by feature" style="display:block;width:100%;height:auto"></a>
+<a href="/demo" class="hero-shot" aria-label="Open the live demo">
+<img src="/brand/screen-overview.png" alt="The WasteZero dashboard: spend with and without WasteZero, savings by method, and cost by feature" width="1908" height="1464">
+<span class="hero-play">${icon("arrow", 15)} Try it yourself: it's your own copy</span></a>
 </section>
 <div class="row small muted" style="margin-top:28px;gap:8px 18px"><span class="faint">Works with</span>${["OpenAI", "Anthropic", "Google Gemini", "DeepSeek", "Kimi", "OpenRouter", "Claude Code", "Cursor"].map((x) => `<span style="font-weight:600;color:var(--ink2)">${x}</span>`).join('<span class="faint">·</span>')}</div>
 ${proof}

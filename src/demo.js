@@ -1,4 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { Tenants } from "./tenants.js";
+import { Rules } from "./rules.js";
 import { SpendMeter } from "./guard.js";
 import { Breaker } from "./breaker.js";
 import { sealSecret, defaultOrg } from "./teams.js";
@@ -256,7 +258,7 @@ function demoInvoices(now = Date.now()) {
  * A view of the app's context for the demo account: sample events, a meter built from them,
  * sample rules and invoices, one paused agent session. Everything else is the real context.
  */
-export function demoContext(ctx) {
+export function demoContext(ctx, sandboxId = null) {
   const events = demoEvents();
   if (meterCache.events !== events) { const mt = new SpendMeter(); for (const e of events) mt.add(e); meterCache = { events, meter: mt }; }
   const meter = meterCache.meter;
@@ -289,7 +291,7 @@ export function demoContext(ctx) {
     { at: new Date(Date.now() - 31 * DAY).toISOString(), tenantId: DEMO_ID, type: "topup", amountUsd: 500, balanceUsd: 538.4, by: "auto" },
     { at: new Date(Date.now() - 34 * DAY).toISOString(), tenantId: DEMO_ID, type: "topup", amountUsd: 250, balanceUsd: 250, by: "customer" }
   ];
-  return Object.assign(Object.create(ctx), {
+  const shared = {
     wallet: { add: async () => null, forTenant: async () => ledger, log: { all: async () => ledger } },
     demo: true, receipts,
     events: { all: async () => events, query: async (fn, limit) => events.filter(fn).slice(0, limit) },
@@ -297,7 +299,55 @@ export function demoContext(ctx) {
     rules: { forTenant: (id) => (id === DEMO_ID ? rules : []), get: (id) => rules.find((r) => r.id === id) || null, list: (fn = () => true) => rules.filter(fn) },
     invoices: { all: async () => demoInvoices() },
     payments: { enabled: true }
-  });
+  };
+  if (!sandboxId || !tenant) return Object.assign(Object.create(ctx), shared);
+  return Object.assign(Object.create(ctx), shared, sandbox(sandboxId, { tenant, rules, ledger, breaker, config: ctx.config }));
+}
+
+// ---- Playable demo: every visitor gets a private copy that lives in memory for 30 minutes ----
+const SANDBOX_TTL = 30 * 60_000, SANDBOX_MAX = 300;
+const sandboxes = new Map();
+export const newSandboxId = () => randomBytes(12).toString("hex");
+export const validSandboxId = (id) => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
+export function resetSandbox(id) { sandboxes.delete(id); }
+
+function sandbox(id, base) {
+  const now = Date.now();
+  for (const [k, v] of sandboxes) if (now - v.at > SANDBOX_TTL) sandboxes.delete(k);
+  let sb = sandboxes.get(id);
+  if (!sb) {
+    while (sandboxes.size >= SANDBOX_MAX) sandboxes.delete(sandboxes.keys().next().value);
+    const tenants = Object.create(Tenants.prototype);
+    tenants.doc = { data: { tenants: [structuredClone(base.tenant)] }, save: async () => {} };
+    const rules = Object.create(Rules.prototype);
+    rules.doc = { data: { rules: structuredClone(base.rules) }, save: async () => {} };
+    const breaker = new Breaker();
+    for (const [k, v] of base.breaker.sessions) breaker.sessions.set(k, structuredClone(v));
+    const ledger = structuredClone(base.ledger), audit = [];
+    sb = { at: now, tenants, rules, breaker, ledger, audit };
+    sandboxes.set(id, sb);
+  }
+  sb.at = now;
+  const nothing = async () => null;
+  return {
+    sandboxId: id, tenants: sb.tenants, rules: sb.rules, breaker: sb.breaker,
+    wallet: { add: async (e) => { const x = { at: new Date().toISOString(), ...e }; sb.ledger.unshift(x); return x; }, forTenant: async () => sb.ledger, log: { all: async () => sb.ledger } },
+    audit: { add: async (e) => { sb.audit.push(e); if (sb.audit.length > 200) sb.audit.shift(); }, query: async (fn, limit = 100) => sb.audit.filter(fn).slice(-limit).reverse(), all: async () => sb.audit },
+    // Nothing a visitor does here can reach the outside world.
+    outbox: { add: nothing, all: async () => [], query: async () => [] }, mailer: { send: nothing, enabled: false },
+    payments: { enabled: true, charge: async () => ({ status: "paid", providerRef: "demo" }) },
+    config: { ...base.config, telegram: {}, escalationWebhookUrl: null }
+  };
+}
+
+/** Changes a visitor can't make even in their own copy: they'd need real cards, keys or third-party accounts. */
+export function sandboxBlocked(api, method) {
+  if (method === "GET") return null;
+  if (api === "/card-link") return "Adding a card is switched off in the demo. Everything else works: try topping up the wallet.";
+  if (api === "/keys" || api.startsWith("/keys/")) return "API keys are switched off in the demo. Create a free account to get a real key.";
+  if (api === "/teams/provider-keys" || api === "/insights/integrations" || api === "/insights/roi/sync") return "Connecting real accounts is switched off in the demo.";
+  if (api === "/teams/invite-all" || /\/share$/.test(api)) return "Emails and share links are switched off in the demo.";
+  return null;
 }
 
 export const DEMO_READ_ONLY = "This is the live demo with sample data, so changes are switched off. Create a free account to try it on your own traffic.";

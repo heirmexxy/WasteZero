@@ -309,19 +309,36 @@ test("admin signs in by emailed link to the founder email; other emails get the 
   await s.close();
 });
 
-test("the live demo: sample data, read-only, hidden from real numbers, and it can't send traffic", async () => {
+test("the live demo: sample data, playable in a private copy per visitor, hidden from real numbers, and it can't send traffic", async () => {
   const s = await setup();
   const r = await raw(s, "GET", "/demo");
   assert.equal(r.status, 303);
-  const cookie = cookieOf(r);
-  const page = await raw(s, "GET", "/app", { cookie });
-  assert.match(page.text, /live demo/);
-  const o = (await raw(s, "GET", "/app/api/overview", { cookie })).json;
+  const session = cookieOf(r);
+  const page = await raw(s, "GET", "/app", { cookie: session });
+  assert.match(page.text, /own copy of a sample company/i);
+  const a = session + "; " + cookieOf(page);                               // visitor A's sandbox
+  const first = await raw(s, "GET", "/app/api/overview", { cookie: session });
+  const b = session + "; " + cookieOf(first);                              // visitor B's sandbox
+  assert.notEqual(a, b);
+  const o = (await raw(s, "GET", "/app/api/overview", { cookie: a })).json;
   assert.ok(o.demo && o.month.requests > 0 && o.daily.length === 30 && o.bySavingsMethod.length >= 3);
-  assert.ok((await raw(s, "GET", "/app/api/insights", { cookie })).json.roi.company.prs > 0);
-  const w = await raw(s, "PATCH", "/app/api/settings", { cookie, body: { minQuality: 0.5 }, headers: { "x-wz-ui": "1" } });
-  assert.equal(w.status, 403); assert.match(w.json.error, /live demo/);
-  assert.equal((await raw(s, "POST", "/app/api/rules/r_demo_route3/approve", { cookie, headers: { "x-wz-ui": "1" } })).status, 403);
+  assert.ok((await raw(s, "GET", "/app/api/insights", { cookie: a })).json.roi.company.prs > 0);
+  const ui = { "x-wz-ui": "1" };
+  assert.equal((await raw(s, "PATCH", "/app/api/settings", { cookie: a, body: { minQuality: 0.5 }, headers: ui })).status, 200);
+  const before = (await raw(s, "GET", "/app/api/rules", { cookie: a })).json.rules.find((x) => x.id === "r_demo_route3").state;
+  assert.equal((await raw(s, "POST", "/app/api/rules/r_demo_route3/approve", { cookie: a, headers: ui })).status, 200);
+  assert.notEqual((await raw(s, "GET", "/app/api/rules", { cookie: a })).json.rules.find((x) => x.id === "r_demo_route3").state, before, "A sees the change");
+  assert.equal((await raw(s, "GET", "/app/api/rules", { cookie: b })).json.rules.find((x) => x.id === "r_demo_route3").state, before, "B doesn't");
+  const top = await raw(s, "POST", "/app/api/wallet/topup", { cookie: a, body: { amountUsd: 50 }, headers: ui });
+  assert.equal(top.status, 200); assert.ok(top.json.balanceUsd > 450);
+  assert.ok((await raw(s, "GET", "/app/api/wallet", { cookie: b })).json.balanceUsd < 450);
+  assert.ok(s.ctx.tenants.get("t_demo_northwind").policy.minQuality !== 0.5, "the shared demo tenant never changes");
+  for (const [m, p] of [["POST", "/app/api/keys"], ["POST", "/app/api/card-link"], ["POST", "/app/api/teams/provider-keys"], ["POST", "/app/api/insights/integrations"]]) {
+    const x = await raw(s, m, p, { cookie: a, body: {}, headers: ui });
+    assert.equal(x.status, 403, p); assert.match(x.json.error, /demo/);
+  }
+  assert.equal((await raw(s, "GET", "/app/demo-reset", { cookie: a })).status, 303);
+  assert.equal((await raw(s, "GET", "/app/api/rules", { cookie: a })).json.rules.find((x) => x.id === "r_demo_route3").state, before, "start over resets the copy");
   // hidden from real numbers
   assert.equal((await s.call("GET", "/stats")).json.customers, 1, "only the real customer (Acme) counts");
   assert.ok(!(await s.ctx.events.all()).some((e) => e.tenantId === "t_demo_northwind"), "sample events never reach the event log");

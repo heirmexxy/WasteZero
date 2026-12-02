@@ -72,6 +72,13 @@
 <li><span class="n">3</span><div><strong>Approve your first saving</strong><div class="small muted">Within a day or two of traffic, WasteZero proposes changes and tests them on your real requests.</div></div></li></ol>
 <p class="small muted" style="margin:10px 0 0">Waiting for your first request… this page updates by itself. Want to see it with data first? <a href="/demo">Open the live demo</a>.</p></div>`;
     }
+    if (o.demo) html += `<div class="card tour" style="margin-bottom:16px"><div class="eyebrow">Try it: this copy is yours</div><h3 style="margin-top:6px">Five things to do in two minutes</h3>
+<div class="tour-grid">${[["approvals", "approve", "Approve a saving", "WasteZero found cheaper ways to run two features. Say yes."],
+      ["security", "shield", "Restart a stopped agent", "A runaway session hit its limit. Look at why, then resume it."],
+      ["runs", "spark", "Find a looping agent", "Open a flagged run and see the step that kept retrying."],
+      ["wallet", "coins", "Top up the wallet", "Add funds and change which model each feature uses."],
+      ["receipts", "receipt", "Read a cost receipt", "What one task cost, what it achieved, sealed so it can't be edited."]]
+      .map(([t, ic, title, sub], i) => `<a href="#${t}" data-go="${t}" class="tour-step"><span class="n">${i + 1}</span><span><strong>${title}</strong><span class="tiny muted" style="display:block">${sub}</span></span></a>`).join("")}</div></div>`;
     if (o.paused) html += `<div class="notice"><strong>Traffic is paused:</strong> ${h.esc(o.paused.reason)}</div>`;
     if (o.pendingApprovals) html += `<div class="notice info"><strong>${o.pendingApprovals} change${o.pendingApprovals > 1 ? "s" : ""} waiting for you.</strong> <a href="#approvals" data-go="approvals">Review</a></div>`;
 

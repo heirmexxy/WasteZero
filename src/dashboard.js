@@ -1,6 +1,6 @@
 import { customerFromSession, fromDashboard } from "./accounts.js";
 import { layout, sendHtml, icon } from "./ui.js";
-import { demoContext, DEMO_READ_ONLY } from "./demo.js";
+import { demoContext, sandboxBlocked, newSandboxId, validSandboxId, resetSandbox } from "./demo.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const CHARTS_JS = readFileSync(fileURLToPath(new URL("./charts-client.js", import.meta.url)), "utf8");
@@ -85,8 +85,14 @@ async function overview(ctx, tenant) {
 export async function handleApp(ctx, req, res, url) {
   const p = url.pathname, m = req.method;
   if (p === "/app/charts.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }); return res.end(CHARTS_JS); }
-  const tenant = customerFromSession(ctx, req);
-  if (tenant?.demo) ctx = demoContext(ctx);          // sample data, read-only
+  let tenant = customerFromSession(ctx, req);
+  if (tenant?.demo) {                                 // sample data; each visitor plays in a private copy
+    let sb = /(?:^|;\s*)wz_sb=([a-f0-9]{24})/.exec(req.headers.cookie || "")?.[1];
+    if (!validSandboxId(sb)) { sb = newSandboxId(); res.setHeader("set-cookie", `wz_sb=${sb}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800${ctx.config.publicBaseUrl?.startsWith("https") ? "; Secure" : ""}`); }
+    if (p === "/app/demo-reset") { resetSandbox(sb); res.writeHead(303, { location: "/app#overview", "cache-control": "no-store" }); return res.end(); }
+    ctx = demoContext(ctx, sb);
+    tenant = ctx.tenants.get(tenant.id) || tenant;
+  }
   if (p === "/app" || p === "/app/") {
     if (!tenant) { res.writeHead(303, { location: "/signin" }); return res.end(); }
     return sendHtml(res, 200, appPage(ctx, tenant));
@@ -94,8 +100,8 @@ export async function handleApp(ctx, req, res, url) {
   if (!p.startsWith("/app/api/")) return null;
   if (!tenant) return json(res, 401, { error: "Signed out. Reload the page to sign in again." });
   if (m !== "GET" && !fromDashboard(req)) return json(res, 403, { error: "Missing dashboard header" });
-  if (tenant.demo && m !== "GET") return json(res, 403, { error: DEMO_READ_ONLY });
   const api = p.slice("/app/api".length);
+  if (tenant.demo) { const no = sandboxBlocked(api, m); if (no) return json(res, 403, { error: no }); }
   const fresh = () => ctx.tenants.get(tenant.id);
   if (api === "/teams" || api.startsWith("/teams/")) return handleTeamsApi(ctx, req, res, fresh(), api, { json, readJson });
   if (api === "/wallet" || api.startsWith("/wallet/")) return handleWalletApi(ctx, req, res, fresh(), api, { json, readJson });
@@ -219,7 +225,7 @@ function appPage(ctx, tenant) {
   const base = ctx.config.publicBaseUrl || "";
   const nav = SECTIONS.map(([g, items]) => `<div class="grp">${g}</div>` + items.map(([t, ic, label]) =>
     `<button data-t="${t}">${icon(ic)}<span>${label}</span>${t === "approvals" ? ' <span id="pendingCount"></span>' : ""}</button>`).join("")).join("");
-  const banner = tenant.demo ? `<div class="demo-banner">You're looking at the live demo: a sample company with made-up data. Changes are switched off. <a href="/signup">Create a free account</a> to see your own.</div>` : "";
+  const banner = tenant.demo ? `<div class="demo-banner">Your own copy of a sample company: change anything, nothing affects anyone else. Resets after 30 minutes. <a href="/app/demo-reset">Start over</a> · <a href="/signup">Create a free account</a></div>` : "";
   return layout(`${tenant.name} · WasteZero`, `
 <div class="app"><aside class="sidenav" id="nav">${nav}</aside>
 <section><div class="page-head"><div><div class="eyebrow" id="crumb">Overview</div><h1 id="title">${tenant.name.replace(/[<>&"]/g, "")}</h1></div><span id="pausebox"></span></div>
