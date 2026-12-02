@@ -29,6 +29,11 @@ export function shieldRequest(ctx, tenant, req, body) {
   const record = firewallRecord(fw, tenant.policy);
   if (record) extra.firewall = record;
   if (fw.block) {
+    if (fw.block === "injection") {
+      ctx.events.add({ tenantId: tenant.id, timestamp: new Date().toISOString(), status: 403, blockedBy: "injection", model: body.model, actualCostUsd: 0, baselineCostUsd: 0, savingsUsd: 0, ...extra })
+        .catch((e) => ctx.log.error("firewall event failed:", e.message));
+      return { status: 403, code: "prompt_injection_blocked", message: `WasteZero blocked this request: ${fw.injectionWhere.includes("tool") ? "a tool result" : "a message"} contains what looks like a prompt injection (${Object.keys(fw.injection).join(", ").replace(/_/g, " ")}). Check where that content came from (your company's security setting).` };
+    }
     const what = fw.block === "secrets" ? `secrets (${Object.keys(fw.secrets).join(", ")})` : `personal data (${Object.keys(fw.pii).join(", ")})`;
     ctx.events.add({ tenantId: tenant.id, timestamp: new Date().toISOString(), status: 403, blockedBy: "firewall", model: body.model, actualCostUsd: 0, baselineCostUsd: 0, savingsUsd: 0, ...extra })
       .catch((e) => ctx.log.error("firewall event failed:", e.message));

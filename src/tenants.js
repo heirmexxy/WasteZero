@@ -41,7 +41,7 @@ export const DEFAULT_POLICY = Object.freeze({
   // Circuit breaker: pause one runaway agent session (not the whole account).
   breaker: { action: "pause", usdPer10Min: 25, repeatLimit: 8, pauseMinutes: 60 },   // action: pause | alert | off
   // Firewall: secrets (keys, passwords, private keys) and personal data in prompts.
-  firewall: { secrets: "mask", pii: "monitor" },   // off | monitor | mask | block
+  firewall: { secrets: "mask", pii: "monitor", injection: "monitor" },   // off | monitor | mask | block (injection: off | monitor | block_tools | block)
   marginAlertPct: 30,           // alert when an end customer's AI cost passes this % of their plan price
   shareBenchmarks: true,        // contribute anonymous totals to cross-company benchmarks (min 5 companies)
   seatPlans: null,              // null = WasteZero's default list of subscription seats to compare against
@@ -88,7 +88,8 @@ function normalizeSafety(policy, base) {
   policy.breaker = { action: oneOf(br.action, ["pause", "alert", "off"], "breaker.action"), usdPer10Min: num(br.usdPer10Min, 0.5, 1e6, "breaker.usdPer10Min"),
     repeatLimit: num(br.repeatLimit, 3, 1000, "breaker.repeatLimit"), pauseMinutes: num(br.pauseMinutes, 5, 7 * 1440, "breaker.pauseMinutes") };
   const fw = { ...DEFAULT_POLICY.firewall, ...base.firewall, ...(policy.firewall || {}) };
-  policy.firewall = { secrets: oneOf(fw.secrets, ["off", "monitor", "mask", "block"], "firewall.secrets"), pii: oneOf(fw.pii, ["off", "monitor", "mask", "block"], "firewall.pii") };
+  policy.firewall = { secrets: oneOf(fw.secrets, ["off", "monitor", "mask", "block"], "firewall.secrets"), pii: oneOf(fw.pii, ["off", "monitor", "mask", "block"], "firewall.pii"),
+    injection: oneOf(fw.injection ?? "monitor", ["off", "monitor", "block_tools", "block"], "firewall.injection") };
   policy.marginAlertPct = num(policy.marginAlertPct ?? 30, 1, 1000, "marginAlertPct");
   if (typeof policy.shareBenchmarks !== "boolean") throw new Error("shareBenchmarks must be true or false");
   if (policy.seatPlans != null) {

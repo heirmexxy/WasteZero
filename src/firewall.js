@@ -10,6 +10,8 @@
  * Findings go on the request's event; the compliance report is built from those.
  */
 
+import { detectInjection } from "./injection.js";
+
 const luhn = (digits) => {
   let sum = 0, alt = false;
   for (let i = digits.length - 1; i >= 0; i--) { let d = digits.charCodeAt(i) - 48; if (alt) { d *= 2; if (d > 9) d -= 9; } sum += d; alt = !alt; }
@@ -81,8 +83,14 @@ function walk(body, fn) {
  *   { block: "secrets" | "pii" | null, secrets: {type: n}, pii: {type: n} }
  */
 export function firewall(body, policy) {
-  const cfg = policy?.firewall || { secrets: "off", pii: "off" };
-  const result = { block: null, secrets: {}, pii: {} };
+  const cfg = policy?.firewall || { secrets: "off", pii: "off", injection: "off" };
+  const result = { block: null, secrets: {}, pii: {}, injection: {}, injectionWhere: [] };
+  // Prompt injection is checked on the original text, before anything is masked.
+  if (cfg.injection && cfg.injection !== "off") {
+    const inj = detectInjection(body);
+    result.injection = inj.findings; result.injectionWhere = inj.where;
+    if (inj.score && (cfg.injection === "block" || (cfg.injection === "block_tools" && inj.where.includes("tool")))) { result.block = "injection"; return result; }
+  }
   if (cfg.secrets === "off" && cfg.pii === "off") return result;
   // Masked JSON inside tool_use inputs must stay valid JSON, so masks never contain quotes.
   walk(body, (text) => {
@@ -98,10 +106,12 @@ export function firewall(body, policy) {
 
 /** Compact record for the event log: types and counts, never values. */
 export function firewallRecord(r, policy) {
-  const s = Object.values(r.secrets).reduce((a, b) => a + b, 0), p = Object.values(r.pii).reduce((a, b) => a + b, 0);
-  if (!s && !p) return null;
+  const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
+  const s = sum(r.secrets), p = sum(r.pii), i = sum(r.injection);
+  if (!s && !p && !i) return null;
   const action = (kind) => (r.block === kind ? "blocked" : policy.firewall[kind] === "mask" ? "masked" : "logged");
-  return { secrets: r.secrets, pii: r.pii, secretsAction: s ? action("secrets") : null, piiAction: p ? action("pii") : null };
+  return { secrets: r.secrets, pii: r.pii, secretsAction: s ? action("secrets") : null, piiAction: p ? action("pii") : null,
+    ...(i ? { injection: r.injection, injectionWhere: r.injectionWhere, injectionAction: action("injection") } : {}) };
 }
 
 /** Compliance report for a period from the event log. */
@@ -110,7 +120,7 @@ export function firewallReport(events, tenant, period) {
   const byType = {}, byAction = { masked: 0, blocked: 0, logged: 0 }, byPerson = {};
   const people = new Map((tenant.org?.people || []).map((p) => [p.id, p.email]));
   for (const e of rows) {
-    for (const kind of ["secrets", "pii"]) for (const [t, n] of Object.entries(e.firewall[kind] || {})) {
+    for (const kind of ["secrets", "pii", "injection"]) for (const [t, n] of Object.entries(e.firewall[kind] || {})) {
       byType[t] = byType[t] || { kind, count: 0 }; byType[t].count += n;
       const a = e.firewall[`${kind}Action`]; if (a) byAction[a] += n;
     }
@@ -120,13 +130,14 @@ export function firewallReport(events, tenant, period) {
   return {
     period, requestsWithFindings: rows.length, byType, byAction, settings: tenant.policy.firewall,
     top: Object.entries(byPerson).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([who, requests]) => ({ who, requests })),
-    recent: rows.slice(-50).reverse().map((e) => ({ at: e.timestamp, who: e.personId ? (tenant.org?.settings?.privacyMode ? "(private)" : people.get(e.personId) || e.personId) : (e.tag || "–"), secrets: e.firewall.secrets, pii: e.firewall.pii, secretsAction: e.firewall.secretsAction, piiAction: e.firewall.piiAction }))
+    recent: rows.slice(-50).reverse().map((e) => ({ at: e.timestamp, who: e.personId ? (tenant.org?.settings?.privacyMode ? "(private)" : people.get(e.personId) || e.personId) : (e.tag || "–"), secrets: e.firewall.secrets, pii: e.firewall.pii, secretsAction: e.firewall.secretsAction, piiAction: e.firewall.piiAction,
+      injection: e.firewall.injection || null, injectionWhere: e.firewall.injectionWhere || null, injectionAction: e.firewall.injectionAction || null }))
   };
 }
 
 export function firewallCsv(report) {
-  const lines = ["time,who,secrets,secrets_action,personal_data,personal_data_action"];
+  const lines = ["time,who,secrets,secrets_action,personal_data,personal_data_action,prompt_injection,found_in,prompt_injection_action"];
   const fmt = (o) => Object.entries(o || {}).map(([k, v]) => `${k}:${v}`).join(" ");
-  for (const r of report.recent) lines.push([r.at, r.who, fmt(r.secrets), r.secretsAction || "", fmt(r.pii), r.piiAction || ""].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
+  for (const r of report.recent) lines.push([r.at, r.who, fmt(r.secrets), r.secretsAction || "", fmt(r.pii), r.piiAction || "", fmt(r.injection), (r.injectionWhere || []).join(" "), r.injectionAction || ""].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
   return lines.join("\n") + "\n";
 }

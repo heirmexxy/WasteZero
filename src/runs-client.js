@@ -4,7 +4,7 @@
   const money = (n) => (n == null ? "–" : "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: Math.abs(n) < 1 ? 3 : 2, maximumFractionDigits: Math.abs(n) < 1 ? 3 : 2 }));
   const dur = (ms) => (ms < 1000 ? ms + " ms" : ms < 60000 ? (ms / 1000).toFixed(1) + " s" : ms < 3600000 ? Math.round(ms / 60000) + " min" : (ms / 3600000).toFixed(1) + " h");
   const SEV = { high: "bad", medium: "warn", low: "grey" };
-  const KIND = { tool_loop: "Failing-tool loop", repeated_call: "Repeated call", context_growth: "Growing context", hot_step: "Costliest step", errors: "Errors" };
+  const KIND = { tool_loop: "Failing-tool loop", repeated_call: "Repeated call", context_growth: "Growing context", hot_step: "Costliest step", errors: "Errors", injection: "Prompt injection" };
 
   window.WZRuns = async function (h) {
     const { view, api, esc, table, when } = h;

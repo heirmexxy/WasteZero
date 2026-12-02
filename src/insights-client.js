@@ -23,19 +23,21 @@
         '<button class="btn sm" id="saveBr" style="margin-top:10px">Save</button></div>';
       html += r.paused.length ? '<h3>Paused now</h3>' + table(r.paused, [["Session", (s) => esc(s.label || "–")], ["Why", (s) => '<span class="small">' + esc(s.reason || "") + '</span>'], ["Until", (s) => when(s.until)], ["", (s) => '<button class="btn sm" data-resume="' + esc(s.key) + '">Resume</button>']]) : '<p class="small muted">No sessions paused.</p>';
 
-      html += '<h2>Secrets &amp; personal-data firewall</h2><div class="card"><p class="small muted">Every prompt is checked before it leaves for the AI provider: API keys, passwords, private keys and connection strings (secrets), and emails, phone numbers, card numbers and ID numbers (personal data). Only the type and count are recorded, never the value.</p>' +
-        '<div class="grid"><div><label>Secrets</label><select id="fwS">' + modes(fw.settings.secrets) + '</select></div><div><label>Personal data</label><select id="fwP">' + modes(fw.settings.pii) + '</select></div></div>' +
+      html += '<h2>Firewall: secrets, personal data and prompt injection</h2><div class="card"><p class="small muted">Every prompt is checked before it leaves for the AI provider: API keys, passwords, private keys and connection strings (secrets), and emails, phone numbers, card numbers and ID numbers (personal data). Only the type and count are recorded, never the value.</p>' +
+        '<div class="grid"><div><label>Secrets</label><select id="fwS">' + modes(fw.settings.secrets) + '</select></div><div><label>Personal data</label><select id="fwP">' + modes(fw.settings.pii) + '</select></div>' +
+        '<div><label>Prompt injection</label><select id="fwI">' + opt("off", fw.settings.injection, "Off") + opt("monitor", fw.settings.injection, "Log only") + opt("block_tools", fw.settings.injection, "Block when it comes from a tool or web page") + opt("block", fw.settings.injection, "Block anywhere") + '</select></div></div>' +
+        '<p class="tiny muted" style="margin:8px 0 0">Prompt injection: text from a web page, email, file or tool trying to give your AI new orders (ignore your instructions, send data somewhere, keep something from the user, hidden characters). Your own system prompt is never scanned.</p>' +
         '<button class="btn sm" id="saveFw" style="margin-top:10px">Save</button></div>';
       html += '<h3>This month (' + esc(period) + ')</h3><div class="grid4">' + [[fw.requestsWithFindings, "requests with findings"], [fw.byAction.masked, "values masked"], [fw.byAction.blocked, "values blocked"], [fw.byAction.logged, "values logged"]].map(([n, l]) => '<div class="card"><h3 style="margin:0">' + n + '</h3><p class="small muted">' + l + '</p></div>').join("") + '</div>';
       const types = Object.entries(fw.byType).map(([t, v]) => ({ t, ...v })).sort((a, b) => b.count - a.count);
-      if (types.length) html += table(types, [["Found", (x) => esc(x.t.replace(/_/g, " "))], ["Kind", (x) => (x.kind === "secrets" ? '<span class="tag warn">secret</span>' : '<span class="tag grey">personal data</span>')], ["Count", (x) => x.count]]);
+      if (types.length) html += table(types, [["Found", (x) => esc(x.t.replace(/_/g, " "))], ["Kind", (x) => (x.kind === "secrets" ? '<span class="tag warn">secret</span>' : x.kind === "injection" ? '<span class="tag bad">prompt injection</span>' : '<span class="tag grey">personal data</span>')], ["Count", (x) => x.count]]);
       if (fw.top.length) html += '<h3>Where it comes from</h3>' + table(fw.top, [["Person or feature", (x) => esc(x.who)], ["Requests", (x) => x.requests]]);
       html += '<p class="small"><a href="/app/api/security.csv?period=' + period + '">Download the compliance report (CSV)</a> for your auditors.</p>';
       view.innerHTML = html;
       const $ = (s) => view.querySelector(s);
       const save = (body) => api("/settings", { method: "PATCH", body: JSON.stringify(body) }).then(render).catch((e) => alert(e.message));
       $("#saveBr").onclick = () => save({ breaker: { action: $("#brAction").value, usdPer10Min: Number($("#brUsd").value), repeatLimit: Number($("#brRep").value), pauseMinutes: Number($("#brMin").value) } });
-      $("#saveFw").onclick = () => save({ firewall: { secrets: $("#fwS").value, pii: $("#fwP").value } });
+      $("#saveFw").onclick = () => save({ firewall: { secrets: $("#fwS").value, pii: $("#fwP").value, injection: $("#fwI").value } });
       view.querySelectorAll("[data-resume]").forEach((b) => (b.onclick = () => api("/security/resume", { method: "POST", body: JSON.stringify({ key: b.dataset.resume }) }).then(render).catch((e) => alert(e.message))));
     }
     await render();

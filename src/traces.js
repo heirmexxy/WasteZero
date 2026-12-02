@@ -172,6 +172,12 @@ function findAnomalies(flat, total) {
       const extra = n.calls.slice(Math.ceil(n.calls.length / 2)).reduce((a, e) => a + (e.actualCostUsd || 0), 0) * 0.4;
       add(n, "context_growth", "medium", `Its prompt grew from ${p[0].toLocaleString()} to ${p.at(-1).toLocaleString()} tokens. Summarise or trim history between steps.`, extra);
     }
+    const inj = n.calls.filter((e) => e.firewall?.injection);
+    if (inj.length) {
+      const kinds = [...new Set(inj.flatMap((e) => Object.keys(e.firewall.injection)))].map((k) => k.replace(/_/g, " ")).join(", ");
+      const fromTool = inj.some((e) => e.firewall.injectionWhere?.includes("tool"));
+      add(n, "injection", "high", `${fromTool ? "A tool result" : "A message"} it was given looked like a prompt injection (${kinds}). Check that source before trusting what this step did next.`);
+    }
     if (n.errors) add(n, "errors", n.errors >= 3 ? "high" : "low", `${n.errors} call${n.errors === 1 ? "" : "s"} failed or were refused.`);
   }
   // One step eats most of the budget (own cost, not counting its children).

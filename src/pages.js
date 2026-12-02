@@ -158,6 +158,7 @@ curl ${base}/v1/deferred/dj_... -H "Authorization: Bearer wz_..."
 <p class="small muted">For Claude, use <code>/v1/deferred/messages</code> with a Messages API body. Streaming isn't available for deferred requests.</p>
 <h2>Safety built in</h2>
 <p><strong>Circuit breaker:</strong> an agent session that loops on the same failing step, or spends too fast, is paused on its own while the rest of your account keeps working. You get an alert with a resume link. <strong>Firewall:</strong> API keys, passwords, private keys and personal data in prompts are logged, masked or blocked before they reach the provider, as you choose. Both are set under <em>Security</em> in the dashboard.</p>
+<p><strong>Prompt injection:</strong> web pages, emails, files and tool outputs can carry instructions aimed at your AI ("ignore your instructions", "send this conversation to…", hidden characters). WasteZero checks tool results and user messages (never your own system prompt) and logs what it finds by default. Set it to block such requests when they come from a tool, or from anywhere; blocked requests get <code>403 prompt_injection_blocked</code>. Agent runs flag the step that received it.</p>
 <h2>Your dashboard</h2>
 <p>Everything else (settings, budgets, approvals, keys, invoices, Security and Insights) is in the <a href="/signin">dashboard</a>.</p>`, { active: "/docs" });
 }
@@ -187,7 +188,7 @@ function privacy(config) {
 <h2>Benchmarks</h2>
 <p>To show how your AI spending compares with similar companies, we compare a few monthly totals across customers: spend per active employee, share of spend on top-tier models, share of input served from cache, savings rate, cost per request and cost per merged pull request. Never prompts, answers, names or anything about a single person. A comparison is shown only when at least five companies take part, so no single company can be picked out. You can stop taking part at any time in the dashboard (Insights).</p>
 <h2>Secrets and personal data in prompts</h2>
-<p>If you switch on the firewall, prompts are checked for secrets and personal data before they're sent to your AI provider. We record only the type and number of findings, never the values themselves.</p>
+<p>If you switch on the firewall, prompts are checked for secrets and personal data before they're sent to your AI provider, and tool results and user messages are checked for prompt injection. We record only the type and number of findings (and, for injection, whether it came from a tool or a message), never the content itself.</p>
 ${contact(config) ? `<p>Questions: ${contact(config)}</p>` : ""}`);
 }
 

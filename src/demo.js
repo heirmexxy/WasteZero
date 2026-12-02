@@ -168,7 +168,7 @@ export function demoEvents(now = Date.now()) {
     if (d >= 35 - 7) for (let k = 0, n = Math.round(7 * (0.5 + weekday * 0.5)); k < n; k++) {
       const taskId = `run-${d}-${k}`, t0 = dayStart + (8 + rand() * 10) * 3600_000;
       let t = t0;
-      const loop = rand() < 0.18, bloat = !loop && rand() < 0.15;
+      const loop = rand() < 0.18, bloat = !loop && rand() < 0.15, injected = rand() < 0.12;
       const call = (span, parent, agent, step, model, inTok, out, extra = {}) => {
         const c = cost(model, inTok, 0, out), lat = Math.round(1200 + rand() * 5000);
         events.push(base({ timestamp: new Date(t).toISOString(), latencyMs: lat, provider: model.startsWith("claude") ? "anthropic" : "openai", format: model.startsWith("claude") ? "anthropic" : "openai", tag: "research-agent",
@@ -186,7 +186,8 @@ export function demoEvents(now = Date.now()) {
           const failing = bad && j >= 2;
           ctxTok += bloat && i === 0 ? 9000 + rand() * 6000 : 1500 + rand() * 1500;
           call(span, "plan", "researcher", `Research: ${topic}`, "gpt-4o", Math.round(ctxTok), Math.round(300 + rand() * 400), {
-            toolCalls: [j % 2 ? "fetch_page" : "web_search"], ...(j ? { toolResults: 1 } : {}), ...(failing ? { toolErrors: 1, toolErrorNames: ["fetch_page"], toolCalls: ["fetch_page"], fingerprint: hash(taskId + "loop") } : {}) });
+            toolCalls: [j % 2 ? "fetch_page" : "web_search"], ...(j ? { toolResults: 1 } : {}),
+            ...(injected && i === 2 && j === 1 ? { firewall: { secrets: {}, pii: {}, secretsAction: null, piiAction: null, injection: { override: 1, exfiltration: 1 }, injectionWhere: ["tool"], injectionAction: "logged" } } : {}), ...(failing ? { toolErrors: 1, toolErrorNames: ["fetch_page"], toolCalls: ["fetch_page"], fingerprint: hash(taskId + "loop") } : {}) });
         }
       });
       call("write", "plan", "writer", "Write the report", "claude-sonnet-4-5", Math.round(18000 + rand() * 12000), Math.round(2500 + rand() * 2000));
