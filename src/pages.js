@@ -109,8 +109,21 @@ except (openai.APIConnectionError, openai.APITimeoutError):
 <tr><td><code>X-WasteZero-Provider</code></td><td>Choose the provider yourself</td></tr>
 <tr><td><code>X-WasteZero-Session</code></td><td>Name an agent run, so the circuit breaker can pause just that run (Claude Code's own session id is picked up automatically)</td></tr>
 <tr><td><code>X-WasteZero-Callback</code></td><td>Deferred requests only: an HTTPS address that receives the result</td></tr>
+<tr><td><code>X-WasteZero-Task</code></td><td>Groups the calls that make up one piece of work (a conversation, a code change, a document) into a task, for its AI Cost Receipt</td></tr>
+<tr><td><code>X-WasteZero-Task-Type</code></td><td>What kind of work it is, e.g. <code>support-resolution</code>: cost per successful outcome is shown per type</td></tr>
 </table>
 <p class="small muted" style="margin-top:12px">Every answer carries <code>X-WasteZero-Overhead-Ms</code>, the delay WasteZero added.</p>
+<h2 id="receipts">Outcomes and AI Cost Receipts</h2>
+<p>Label each call with <code>X-WasteZero-Task</code>, then report how the task ended. WasteZero works out cost per successful outcome for each kind of work, and seals an AI Cost Receipt for every task: each call, its cost, what it would have cost, the verified saving and how it was made, the outcome, and an audit trail. Receipts are numbered, hashed, signed and chained, so any later change or deletion shows up.</p>
+<pre>curl ${base}/v1/outcomes -H "Authorization: Bearer wz_..." -H "Content-Type: application/json" \
+  -d '{"task_id":"conv-8812","success":true,"value_usd":4.50,"human_minutes_saved":6}'
+# → {"task_id":"conv-8812","receipt_id":"WZR-AB12-000042","status":"sealed"}
+curl ${base}/v1/receipts/WZR-AB12-000042 -H "Authorization: Bearer wz_..."
+curl ${base}/v1/receipts/WZR-AB12-000042/verify -H "Authorization: Bearer wz_..."
+curl ${base}/v1/unit-economics?days=30 -H "Authorization: Bearer wz_..."</pre>
+<p class="small muted">Send up to 1,000 outcomes at once as <code>{"outcomes":[...]}</code>. Tasks without an outcome are sealed after a day without new calls. Receipts never contain prompts or answers.</p>
+<h2>Company allowlists</h2>
+<p>Set <code>allowedProviders</code> and <code>allowedModels</code> (with <code>*</code> wildcards, e.g. <code>claude-*</code>) in your settings. Requests for anything else are refused, and WasteZero never routes to a model outside the list.</p>
 <h2 id="deferred">Work that can wait: half price</h2>
 <p>Evaluations, reports, backfills and bulk jobs don't need an answer in seconds. Send them to the deferred endpoints and WasteZero runs them through the provider's batch service (Anthropic and OpenAI) at about half the price. Results usually come back within minutes, and always within 24 hours.</p>
 <pre>curl ${base}/v1/deferred/chat/completions \

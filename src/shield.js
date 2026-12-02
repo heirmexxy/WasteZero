@@ -1,5 +1,8 @@
 import { breakerGate } from "./breaker.js";
 import { firewall, firewallRecord } from "./firewall.js";
+import { sanitizeTaskId, sanitizeTaskType } from "./receipts.js";
+import { allowedBy } from "./tenants.js";
+import { resolveProvider } from "./providers.js";
 
 /**
  * Checks every request gets before it leaves for a provider (after budgets):
@@ -9,6 +12,14 @@ import { firewall, firewallRecord } from "./firewall.js";
  */
 export function shieldRequest(ctx, tenant, req, body) {
   const extra = (req.wzTeam ||= {});
+  const taskId = sanitizeTaskId(req.headers["x-wastezero-task"]);
+  if (taskId) { extra.taskId = taskId; const tt = sanitizeTaskType(req.headers["x-wastezero-task-type"]); if (tt) extra.taskType = tt; }
+  // Company allowlists: the requested model and its provider must be permitted.
+  const { provider } = resolveProvider(ctx.config, { model: body.model, header: req.headers["x-wastezero-provider"] });
+  if (!allowedBy(tenant.policy, provider?.name, body.model)) {
+    return { status: 403, code: "model_not_allowed", message: `Your company's policy doesn't allow ${body.model}${provider ? ` (${provider.name})` : ""} through WasteZero. Allowed: ${[...(tenant.policy.allowedProviders || []), ...(tenant.policy.allowedModels || [])].join(", ")}.` };
+  }
+  req.wzAllowed = (model) => allowedBy(tenant.policy, resolveProvider(ctx.config, { model, header: req.headers["x-wastezero-provider"] }).provider?.name, model);
   const tripped = breakerGate(ctx, tenant, req, body);
   if (req.wzSession) { extra.sessionKey = req.wzSession.key; extra.sessionLabel = req.wzSession.label; }
   if (tripped) return { status: tripped.status, code: "session_paused", message: tripped.message };

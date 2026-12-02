@@ -8,6 +8,17 @@ find customers → sign up (observe-only) → measure spend → find waste → t
       → go live if quality holds → watch quality, roll back if it slips → invoice % of savings → charge card
 ```
 
+## Tasks, outcomes and the AI Cost Receipt
+
+- Group calls into tasks with `X-WasteZero-Task` (and `X-WasteZero-Task-Type`). Report how each task ended with `POST /v1/outcomes` (success, value, human minutes saved).
+- **Cost per successful outcome:** shown per kind of work, with suggestions when a cheaper model reaches the same success rate (`GET /v1/unit-economics`, Dashboard → Receipts & outcomes).
+- **AI Cost Receipt:** one per task, listing each call with its cost and baseline, the verified saving and method, quality evidence, outcome, value and return.
+  - Budget-forced downgrades are excluded from savings.
+  - Each receipt is sealed (SHA-256 hash, HMAC signature, chained to the previous receipt), so any edit or deletion is detectable (`/v1/receipts/{id}/verify`).
+  - Receipts can be exported as CSV for accounting, or shared with finance via a signed read-only link.
+- **Allowlists:** `allowedProviders` / `allowedModels` (with wildcards) refuse other models, and routing never moves outside them.
+- **Live demo** at `/demo`: a read-only sample company with 35 days of data, receipts included. Sample data never touches real numbers.
+
 ## Moat features
 
 - **Circuit breaker.** Pauses one runaway agent session (a loop on the same failing step, or spend over $X in 10 minutes) while the rest of the account keeps working. It alerts the engineer and manager, offers a resume link, and recognises Claude Code sessions automatically. Settings live in Dashboard → Security.

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { SpendMeter } from "./guard.js";
 import { Breaker } from "./breaker.js";
 import { sealSecret, defaultOrg } from "./teams.js";
+import { tasksFrom, buildReceipt, sealWith } from "./receipts.js";
 
 /**
  * The live demo: "Northwind (demo)", a made-up software company with 35 days of sample traffic.
@@ -77,7 +78,7 @@ export async function ensureDemo(ctx) {
   return t;
 }
 
-let cache = { day: null, events: null };
+let cache = { day: null, events: null, outcomes: null, receipts: null };
 let meterCache = { events: null, meter: null };
 
 /** 35 days of sample traffic ending now. */
@@ -88,7 +89,7 @@ export function demoEvents(now = Date.now()) {
   const pick = (arr) => arr[Math.floor(rand() * arr.length)];
   const people = PEOPLE.map((_, i) => ({ id: `p_demo${String(i).padStart(4, "0")}`, team: PEOPLE[i][3], heavy: [1, 2, 5, 9].includes(i) ? 2.2 : PEOPLE[i][2] === "non-technical" ? 0.15 : 1 }));
   const weighted = people.flatMap((p) => Array(Math.max(1, Math.round(p.heavy * 4))).fill(p));
-  const events = [];
+  const events = [], outcomes = [];
   const start = now - 35 * DAY;
   for (let d = 0; d < 35; d++) {
     const dayStart = start + d * DAY;
@@ -107,19 +108,28 @@ export function demoEvents(now = Date.now()) {
       const actual = cost(model, inTok, cached, out), baseline = cost(model, inTok, 0, out);
       const fw = rand() < 0.012 ? { secrets: { aws_access_key: 1 }, pii: {}, secretsAction: "masked", piiAction: null } : null;
       events.push(base({ timestamp: at(), provider: "anthropic", format: "anthropic", tag: "code-agent", requestedModel: model, servedModel: model, promptTokens: inTok, cachedTokens: cached, completionTokens: out,
-        actualCostUsd: r2(actual), baselineCostUsd: r2(baseline), savingsUsd: r2(baseline - actual), optimization: "prompt_cache", personId: p.id, teamId: p.team, sessionKey: `${DEMO_ID}|${p.id}|${hash(p.id + d + Math.floor(i / 12))}`, ...(fw ? { firewall: fw } : {}) }));
+        actualCostUsd: r2(actual), baselineCostUsd: r2(baseline), savingsUsd: r2(baseline - actual), optimization: "prompt_cache", personId: p.id, teamId: p.team, sessionKey: `${DEMO_ID}|${p.id}|${hash(p.id + d + Math.floor(i / 12))}`, taskId: `chg-${hash(p.id + d + Math.floor(i / 12))}`, taskType: "code-change", ...(fw ? { firewall: fw } : {}) }));
     }
-    // 2) Customer support assistant (end customers, plans)
-    for (let i = 0, n = Math.round(900 * (0.7 + weekday * 0.3) * growth); i < n; i++) {
+    // 2) Customer support assistant: conversations (tasks) of 1-4 calls, billing or technical
+    for (let k = 0, n = Math.round(330 * (0.7 + weekday * 0.3) * growth); k < n; k++) {
       const c = CUSTOMERS[Math.floor(Math.pow(rand(), 1.8) * CUSTOMERS.length)];
-      const inTok = Math.round(9000 + rand() * 16000), out = Math.round(350 + rand() * 650);
-      const baseline = cost("gpt-4o", inTok, 0, out);
-      let model = "gpt-4o", actual = baseline, opt = null;
-      if (rand() < 0.07) { actual = 0; opt = "cache"; model = "gpt-4o"; }
-      else if (routedSupport && rand() < 0.62) { model = "gpt-4o-mini"; actual = cost(model, inTok, 0, out); opt = "route"; }
-      const fw = rand() < 0.02 ? { secrets: {}, pii: { email: 1 }, secretsAction: null, piiAction: "logged" } : null;
-      events.push(base({ timestamp: at(), provider: "openai", format: "openai", tag: "support-chat", requestedModel: "gpt-4o", servedModel: model, promptTokens: inTok, cachedTokens: 0, completionTokens: out,
-        actualCostUsd: r2(actual), baselineCostUsd: r2(baseline), savingsUsd: r2(baseline - actual), optimization: opt, endUser: hash(c.id), endUserLabel: c.label, plan: c.plan, ...(fw ? { firewall: fw } : {}) }));
+      const tech = rand() < 0.45;
+      const taskId = `conv-${d}-${k}`, taskType = tech ? "technical-support" : "billing-support";
+      const calls = 1 + Math.floor(rand() * (tech ? 4 : 2));
+      const routed = routedSupport && rand() < (tech ? 0.5 : 0.75);
+      const t0 = dayStart + (7 + rand() * 13) * 3600_000;
+      for (let j = 0; j < calls; j++) {
+        const inTok = Math.round((tech ? 14000 : 7000) + rand() * (tech ? 16000 : 6000) + j * 1500), out = Math.round(350 + rand() * 650);
+        const baseline = cost("gpt-4o", inTok, 0, out);
+        let model = "gpt-4o", actual = baseline, opt = null;
+        if (!tech && j === 0 && rand() < 0.08) { actual = 0; opt = "cache"; }
+        else if (routed) { model = "gpt-4o-mini"; actual = cost(model, inTok, 0, out); opt = "route"; }
+        const fw = rand() < 0.02 ? { secrets: {}, pii: { email: 1 }, secretsAction: null, piiAction: "logged" } : null;
+        events.push(base({ timestamp: new Date(t0 + j * 40_000).toISOString(), provider: "openai", format: "openai", tag: "support-chat", requestedModel: "gpt-4o", servedModel: model, promptTokens: inTok, cachedTokens: 0, completionTokens: out,
+          actualCostUsd: r2(actual), baselineCostUsd: r2(baseline), savingsUsd: r2(baseline - actual), optimization: opt, endUser: hash(c.id), endUserLabel: c.label, plan: c.plan, taskId, taskType, ...(fw ? { firewall: fw } : {}) }));
+      }
+      const success = rand() < (tech ? (routed ? 0.70 : 0.73) : (routed ? 0.92 : 0.93));
+      outcomes.push({ tenantId: DEMO_ID, taskId, taskType, at: new Date(t0 + calls * 40_000 + 60_000).toISOString(), success, valueUsd: success ? (tech ? 9.5 : 3.2) : 0, humanMinutesSaved: success ? (tech ? 14 : 5) : 0, quality: null, note: null });
     }
     // 3) Search answers (cheap, often repeated)
     for (let i = 0, n = Math.round(520 * (0.6 + weekday * 0.4) * growth); i < n; i++) {
@@ -134,7 +144,10 @@ export function demoEvents(now = Date.now()) {
     for (let i = 0, n = Math.round(160 * weekday * growth); i < n; i++) {
       const inTok = Math.round(40000 + rand() * 60000), out = Math.round(1500 + rand() * 2500);
       const c = cost("gemini-2.5-pro", inTok, 0, out);
-      events.push(base({ timestamp: at(), provider: "gemini", format: "openai", tag: "doc-extraction", requestedModel: "gemini-2.5-pro", servedModel: "gemini-2.5-pro", promptTokens: inTok, cachedTokens: 0, completionTokens: out, actualCostUsd: r2(c), baselineCostUsd: r2(c), savingsUsd: 0, optimization: null }));
+      const ts = at(), taskId = `doc-${d}-${i}`;
+      events.push(base({ timestamp: ts, provider: "gemini", format: "openai", tag: "doc-extraction", requestedModel: "gemini-2.5-pro", servedModel: "gemini-2.5-pro", promptTokens: inTok, cachedTokens: 0, completionTokens: out, actualCostUsd: r2(c), baselineCostUsd: r2(c), savingsUsd: 0, optimization: null, taskId, taskType: "document-processing" }));
+      const ok = rand() < 0.96;
+      outcomes.push({ tenantId: DEMO_ID, taskId, taskType: "document-processing", at: new Date(Date.parse(ts) + 30_000).toISOString(), success: ok, valueUsd: ok ? 1.8 : 0, humanMinutesSaved: ok ? 4 : 0, quality: null, note: null });
     }
     // 5) Nightly reports through the half-price batch service
     for (let i = 0; i < 80; i++) {
@@ -161,7 +174,14 @@ export function demoEvents(now = Date.now()) {
     }
   }
   events.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-  cache = { day: dayKey, events };
+  const seen = new Set();
+  for (const e of events) {
+    if (e.taskType !== "code-change" || seen.has(e.taskId)) continue;
+    seen.add(e.taskId);
+    const merged = rand() < 0.64;
+    outcomes.push({ tenantId: DEMO_ID, taskId: e.taskId, taskType: "code-change", at: new Date(Date.parse(e.timestamp) + 3 * 3600_000).toISOString(), success: merged, valueUsd: merged ? 45 : 0, humanMinutesSaved: merged ? 90 : 0, quality: null, note: merged ? "pull request merged" : "not merged" });
+  }
+  cache = { day: dayKey, events, outcomes, receipts: null };
   return events;
 }
 
@@ -219,8 +239,9 @@ export function demoContext(ctx) {
     const byLogin = { "amara-o": 6, linz: 19, "tobi-a": 23, saram: 11, druiz: 9, "chidi-e": 17, hanas: 12, kofib: 4, meit: 5, omarh: 14 };
     tenant.org.roi = { [period]: { at: new Date().toISOString(), errors: {}, github: { byLogin: { ...byLogin, "ci-bot": 31 }, total: Object.values(byLogin).reduce((a, b) => a + b, 0) + 31 } } };
   }
+  const receipts = demoReceipts(ctx, tenant, rules);
   return Object.assign(Object.create(ctx), {
-    demo: true,
+    demo: true, receipts,
     events: { all: async () => events, query: async (fn, limit) => events.filter(fn).slice(0, limit) },
     meter, breaker,
     rules: { forTenant: (id) => (id === DEMO_ID ? rules : []), get: (id) => rules.find((r) => r.id === id) || null, list: (fn = () => true) => rules.filter(fn) },
@@ -230,3 +251,23 @@ export function demoContext(ctx) {
 }
 
 export const DEMO_READ_ONLY = "This is the live demo with sample data, so changes are switched off. Create a free account to try it on your own traffic.";
+
+/** Receipts for the demo: the last week's finished tasks, sealed in memory (never written to disk). */
+function demoReceipts(ctx, tenant, rules) {
+  demoEvents();
+  if (cache.receipts) return cache.receipts;
+  const store = { outcomes: { all: async () => cache.outcomes }, receipts: { list: [], all: async () => store.receipts.list, add: async (r) => { store.receipts.list.push(r); } }, last: new Map() };
+  cache.receipts = store;
+  const since = Date.now() - 7 * DAY;
+  const tasks = tasksFrom(cache.events, DEMO_ID, { since });
+  const outs = new Map(cache.outcomes.map((o) => [o.taskId, o]));
+  const list = [...tasks.values()].filter((t) => outs.has(t.taskId)).sort((a, b) => a.events.at(-1).timestamp.localeCompare(b.events.at(-1).timestamp)).slice(-400);
+  let prev = null;
+  for (const t of list) {
+    const o = outs.get(t.taskId);
+    prev = sealWith(ctx.config, buildReceipt(tenant, t, o, rules), prev, o.at);
+    store.receipts.list.push(prev);
+  }
+  store.last.set(DEMO_ID, prev);
+  return store;
+}

@@ -16,9 +16,10 @@ import {
 //   /me                an employee sees their budget, asks for more, gets their own key
 //   /teams/approve     a manager / exec / finance approves or declines from the link in their email
 
-export const TEAMS_PATHS = new Set(["/me", "/me/signin", "/me/request", "/me/key", "/teams/approve", "/app/teams.js", "/app/insights.js", "/breaker/resume"]);
+export const TEAMS_PATHS = new Set(["/me", "/me/signin", "/me/request", "/me/key", "/teams/approve", "/app/teams.js", "/app/insights.js", "/app/receipts.js", "/breaker/resume"]);
 const CLIENT_JS = readFileSync(fileURLToPath(new URL("./teams-client.js", import.meta.url)), "utf8");
 const INSIGHTS_JS = readFileSync(fileURLToPath(new URL("./insights-client.js", import.meta.url)), "utf8");
+const RECEIPTS_JS = readFileSync(fileURLToPath(new URL("./receipts-client.js", import.meta.url)), "utf8");
 
 const readForm = (req, max = 16384) => new Promise((resolve, reject) => {
   let raw = "";
@@ -245,6 +246,7 @@ ${canAct ? `<form method="post" action="/teams/approve" class="row"><input type=
 export async function handleTeamsPages(ctx, req, res, url) {
   const p = url.pathname, m = req.method;
   if (p === "/app/teams.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }); return res.end(CLIENT_JS); }
+  if (p === "/app/receipts.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }); return res.end(RECEIPTS_JS); }
   if (p === "/app/insights.js") { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" }); return res.end(INSIGHTS_JS); }
 
   if (p === "/breaker/resume") {

@@ -4,6 +4,7 @@ import { syncAllRoi } from "./roi.js";
 import { creditsCheck, creditBias } from "./credits.js";
 import { marginCheck } from "./economics.js";
 import { submitDeferred, pollDeferred, pruneDeferred } from "./deferred.js";
+import { sealDue } from "./receipts.js";
 import { billingFor } from "./settings.js";
 import path from "node:path";
 import { analyze } from "./analyzer.js";
@@ -163,6 +164,8 @@ export async function runOperator(ctx, { now = new Date() } = {}) {
       await marginCheck(ctx, t, events, now);
     }
     report.deferred = { submitted: await submitDeferred(ctx), completed: await pollDeferred(ctx) };
+    const sealed = await sealDue(ctx, now.getTime());
+    if (sealed) report.receipts = { sealed };
     await pruneDeferred(ctx);
   } catch (error) { ctx.log.error("credit/margin/deferred checks failed:", error.message); }
 

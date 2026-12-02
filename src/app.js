@@ -26,6 +26,8 @@ import { firewall, firewallRecord } from "./firewall.js";
 import { DeferredJobs, enqueue, publicJob, submitDeferred, pollDeferred, pruneDeferred } from "./deferred.js";
 import { Breaker } from "./breaker.js";
 import { ensureDemo, DEMO_ID } from "./demo.js";
+import { handleReceiptShare } from "./insights-http.js";
+import { ReceiptStore, recordOutcome, sealTask, tasksFrom, outcomesFor, buildReceipt, sealedReceipts, verifyReceipt, unitEconomics } from "./receipts.js";
 import { Settings, billingFor } from "./settings.js";
 import { TEAMS_PATHS, handleTeamsPages } from "./teams-http.js";
 import { ACCOUNT_PATHS, handleAccounts, isAdminSession, fromDashboard, startCustomerSession } from "./accounts.js";
@@ -129,7 +131,8 @@ export async function createApp(config, { fetch: fetchImpl = globalThis.fetch, l
     prefixes: new PrefixTracker(),
     health: new ProviderHealth(),
     breaker: new Breaker(),
-    deferred: new DeferredJobs(file("deferred.json"))
+    deferred: new DeferredJobs(file("deferred.json")),
+    receipts: new ReceiptStore(file("outcomes.jsonl"), file("receipts.jsonl"))
   };
   ctx.settings = new Settings(file("settings.json"), config);
   await ctx.tenants.init();
@@ -138,6 +141,7 @@ export async function createApp(config, { fetch: fetchImpl = globalThis.fetch, l
   await ctx.company.init();
   await ctx.settings.init();
   await ctx.deferred.init();
+  await ctx.receipts.init();
   if (config.demoEnabled) await ensureDemo(ctx);
   // WasteZero's own account: its agents and grader call AI through WasteZero itself.
   const perAgent = Object.fromEntries(["agent-chief_of_staff", "agent-inbox", "agent-prospector", "agent-onboarding"].map((t) => [t, Math.max(0.5, config.agents.dailyBudgetUsd / 4)]));
@@ -214,6 +218,7 @@ async function handle(ctx, req, res) {
     const handled = await handleTeamsPages(ctx, req, res, url);
     if (handled !== null || res.headersSent) return;
   }
+  if (p.startsWith("/receipt/")) { const handled = await handleReceiptShare(ctx, req, res, url); if (handled !== null || res.headersSent) return; }
   if (p === "/demo" && req.method === "GET") {           // the live demo: sample company, read-only
     const demo = ctx.tenants.get(DEMO_ID);
     if (!demo) return send(res, 404, { error: "The demo is not available" });
@@ -260,6 +265,40 @@ async function handle(ctx, req, res) {
 
   if (req.method === "POST" && p === "/v1/chat/completions") return handleChat(ctx, req, res, tenant);
   if (req.method === "POST" && (p === "/v1/deferred/chat/completions" || p === "/v1/deferred/messages")) return handleDeferred(ctx, req, res, tenant, p.endsWith("/messages") ? "anthropic" : "openai");
+  if (p === "/v1/outcomes" && req.method === "POST") {
+    let b; try { b = await readJson(req, 1024 * 1024); } catch (e) { return send(res, e.status || 400, { error: { message: e.message } }); }
+    const list = Array.isArray(b?.outcomes) ? b.outcomes : [b];
+    if (!list.length || list.length > 1000) return send(res, 400, { error: { message: "Send one outcome, or { outcomes: [...] } with up to 1,000" } });
+    const done = [];
+    for (const [i, item] of list.entries()) {
+      try { const o = await recordOutcome(ctx, tenant, item || {}); const r = await sealTask(ctx, tenant, o.taskId); done.push({ task_id: o.taskId, receipt_id: r?.id || null, status: r ? "sealed" : "recorded (no calls seen for this task yet)" }); }
+      catch (e) { return send(res, 400, { error: { message: list.length > 1 ? `outcomes[${i}]: ${e.message}` : e.message }, accepted: done }); }
+    }
+    return send(res, 200, list.length === 1 && !Array.isArray(b?.outcomes) ? done[0] : { accepted: done });
+  }
+  if (req.method === "GET" && p === "/v1/receipts") {
+    const period = url.searchParams.get("period");
+    const list = (await sealedReceipts(ctx, tenant.id)).filter((r) => !period || String(r.issuedAt).startsWith(period)).slice(-Math.min(1000, Number(url.searchParams.get("limit")) || 100)).reverse();
+    return send(res, 200, { object: "list", data: list.map(({ lines, ...r }) => r) });
+  }
+  let rm = p.match(/^\/v1\/receipts\/(WZR-[\w-]+)(\/verify)?$/);
+  if (req.method === "GET" && rm) {
+    const all = await sealedReceipts(ctx, tenant.id);
+    const r = all.find((x) => x.id === rm[1]);
+    if (!r) return send(res, 404, { error: { message: "No such receipt" } });
+    if (rm[2]) return send(res, 200, verifyReceipt(ctx.config, r, all.find((x) => x.seq === r.seq - 1) || null));
+    return send(res, 200, r);
+  }
+  rm = p.match(/^\/v1\/tasks\/([^/]{1,100})\/receipt$/);
+  if (req.method === "GET" && rm) {
+    const taskId = decodeURIComponent(rm[1]);
+    const sealed = (await sealedReceipts(ctx, tenant.id)).find((r) => r.taskId === taskId);
+    if (sealed) return send(res, 200, sealed);
+    const task = tasksFrom(await ctx.events.all(), tenant.id).get(taskId);
+    if (!task) return send(res, 404, { error: { message: "No calls seen for this task" } });
+    return send(res, 200, { ...buildReceipt(tenant, task, (await outcomesFor(ctx, tenant.id)).get(taskId) || null, ctx.rules.forTenant(tenant.id)), status: "draft" });
+  }
+  if (req.method === "GET" && p === "/v1/unit-economics") return send(res, 200, unitEconomics(tenant, await ctx.events.all(), await outcomesFor(ctx, tenant.id), { days: Math.min(90, Number(url.searchParams.get("days")) || 30) }));
   if (req.method === "GET" && /^\/v1\/deferred\/dj_[a-f0-9]+$/.test(p)) {
     const job = ctx.deferred.get(p.split("/").pop());
     if (!job || job.tenantId !== tenant.id) return send(res, 404, { error: { message: "No such deferred job", type: "not_found" } });
@@ -387,6 +426,9 @@ function keepRoutingOnProvider(ctx, decision, provider, req) {
     decision.effectiveModel = decision.requestedModel;
   }
   if (decision.evaluation && !sameProvider(decision.evaluation.rule.target)) decision.evaluation = null;
+  // ...and never to a model the company's allowlist doesn't permit.
+  if (req.wzAllowed && decision.routeRule && !req.wzAllowed(decision.routeRule.target)) { decision.routeRule = null; decision.effectiveModel = decision.requestedModel; }
+  if (req.wzAllowed && decision.evaluation && !req.wzAllowed(decision.evaluation.rule.target)) decision.evaluation = null;
   return decision;
 }
 

@@ -8,6 +8,11 @@ import { batchableReport, BATCH_DISCOUNT } from "./deferred.js";
 import { economics } from "./economics.js";
 import { benchmarks, demoBenchmarks } from "./benchmarks.js";
 import { normalizePolicy } from "./tenants.js";
+import { unitEconomics, outcomesFor, sealedReceipts, verifyReceipt, verifyChain, receiptsCsv, tasksFrom, buildReceipt } from "./receipts.js";
+import { signToken, verifyToken } from "./tokens.js";
+import { receiptHtml } from "./receipt-view.js";
+import { layout, sendHtml } from "./ui.js";
+import { demoContext } from "./demo.js";
 
 // Customer dashboard API for Security (circuit breaker + firewall) and Insights.
 // Mounted under /app/api/security* and /app/api/insights*.
@@ -31,6 +36,34 @@ export async function handleInsightsApi(ctx, req, res, tenant, api, url, { json,
     await note(ctx, { actor: `customer:${tenant.id}`, action: "session_resumed", tenantId: tenant.id, message: "Session resumed from the dashboard" });
     return json(res, 200, { paused: ctx.breaker.paused(tenant.id) });
   }
+  // ---- tasks, outcomes and receipts
+  if (m === "GET" && api === "/receipts") {
+    const events = await ctx.events.all();
+    const outcomes = await outcomesFor(ctx, tenant.id);
+    const sealed = await sealedReceipts(ctx, tenant.id);
+    const sealedTasks = new Set(sealed.map((r) => r.taskId));
+    const drafts = [...tasksFrom(events, tenant.id, { since: Date.now() - 2 * 86400_000 }).values()].filter((t) => !sealedTasks.has(t.taskId)).slice(-20).reverse()
+      .map((t) => ({ taskId: t.taskId, taskType: t.taskType, calls: t.events.length, costUsd: t.events.reduce((a, e) => a + (e.actualCostUsd || 0), 0), lastAt: t.events.at(-1).timestamp }));
+    return json(res, 200, { unit: unitEconomics(tenant, events, outcomes), chain: verifyChain(ctx.config, sealed), drafts,
+      receipts: sealed.slice(-100).reverse().map(({ lines, ...r }) => r), total: sealed.length });
+  }
+  if (m === "GET" && api === "/receipts.csv") {
+    const list = (await sealedReceipts(ctx, tenant.id)).filter((r) => String(r.issuedAt).startsWith(period));
+    res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="wastezero-receipts-${period}.csv"` });
+    return res.end(receiptsCsv(list, tenant));
+  }
+  let rm = api.match(/^\/receipts\/(WZR-[\w-]+)(\/share)?$/);
+  if (m === "GET" && rm) {
+    const all = await sealedReceipts(ctx, tenant.id);
+    const r = all.find((x) => x.id === rm[1]);
+    if (!r) return json(res, 404, { error: "Not found" });
+    if (rm[2]) return json(res, 200, { url: `${ctx.config.publicBaseUrl}/receipt/${encodeURIComponent(signToken(ctx.config, { k: "rc", t: tenant.id, r: r.id }, 30 * 86400))}`, expiresInDays: 30 });
+    const people = new Map((tenant.org?.people || []).map((p) => [p.id, p.name || p.email]));
+    const extras = { personName: tenant.org?.settings?.privacyMode ? null : people.get(r.person) || null, teamName: (tenant.org?.teams || []).find((t) => t.id === r.team)?.name || null,
+      verification: verifyReceipt(ctx.config, r, all.find((x) => x.seq === r.seq - 1) || null), company: tenant.name };
+    return json(res, 200, { receipt: r, ...extras, html: receiptHtml(r, extras) });
+  }
+
   // ---- one call for the Insights tab
   if (m === "GET" && api === "/insights") {
     const events = await ctx.events.all();
@@ -67,4 +100,22 @@ export async function handleInsightsApi(ctx, req, res, tenant, api, url, { json,
     return json(res, 200, { errors: r.errors, report: roiReport(tenant, await ctx.events.all(), period) });
   }
   return json(res, 404, { error: "Not found" });
+}
+
+/** Public, read-only receipt page for a share link (signed, 30 days). */
+export async function handleReceiptShare(ctx, req, res, url) {
+  const m = url.pathname.match(/^\/receipt\/([^/]+)$/);
+  if (!m || req.method !== "GET") return null;
+  const v = verifyToken(ctx.config, decodeURIComponent(m[1]));
+  const tenant = v?.k === "rc" ? ctx.tenants.get(v.t) : null;
+  if (!tenant) return sendHtml(res, 404, layout("Receipt · WasteZero", "<h1>This receipt link has expired</h1><p>Ask for a new link from the WasteZero dashboard.</p>"));
+  const c = tenant.demo ? demoContext(ctx) : ctx;
+  const all = await sealedReceipts(c, tenant.id);
+  const r = all.find((x) => x.id === v.r);
+  if (!r) return sendHtml(res, 404, layout("Receipt · WasteZero", "<h1>Receipt not found</h1>"));
+  const people = new Map((tenant.org?.people || []).map((p) => [p.id, p.name || p.email]));
+  const extras = { personName: tenant.org?.settings?.privacyMode ? null : people.get(r.person) || null, teamName: (tenant.org?.teams || []).find((t) => t.id === r.team)?.name || null,
+    verification: verifyReceipt(ctx.config, r, all.find((x) => x.seq === r.seq - 1) || null), company: tenant.name };
+  return sendHtml(res, 200, layout(`${r.id} · AI Cost Receipt · WasteZero`, `<div class="page-head"><div><div class="eyebrow">AI Cost Receipt</div><h1>${r.id}</h1></div><button class="btn alt sm" onclick="print()">Print or save as PDF</button></div>${receiptHtml(r, extras)}`,
+    { wide: true, desc: "A WasteZero AI Cost Receipt: what one AI task cost, what it saved and what it produced." }), { "x-robots-tag": "noindex" });
 }

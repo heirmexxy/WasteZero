@@ -45,13 +45,15 @@ export const DEFAULT_POLICY = Object.freeze({
   marginAlertPct: 30,           // alert when an end customer's AI cost passes this % of their plan price
   shareBenchmarks: true,        // contribute anonymous totals to cross-company benchmarks (min 5 companies)
   seatPlans: null,              // null = WasteZero's default list of subscription seats to compare against
-  credits: []                   // prepaid provider credits: [{ id, provider, amountUsd, startAt, expiresAt }]
+  credits: [],                  // prepaid provider credits: [{ id, provider, amountUsd, startAt, expiresAt }]
+  allowedProviders: [],         // empty = any provider; otherwise only these (e.g. ["anthropic","openai"])
+  allowedModels: []             // empty = any model; otherwise only these, "*" wildcards allowed (e.g. ["claude-*","gpt-4o-mini"])
 });
 
 /** Fields a customer may change themselves through /v1/wastezero/settings. Commercial terms are not among them. */
 export const CUSTOMER_EDITABLE = ["allowedOptimizations", "autoShadow", "autoPromote", "minQuality", "cacheTags", "cacheNondeterministic",
   "budgets", "budgetAction", "loopBreaker", "spikeAlert", "alertEmail", "alertWebhookUrl", "keepTestSamples", "storeEndUserIds", "planPrices",
-  "breaker", "firewall", "marginAlertPct", "shareBenchmarks", "seatPlans", "credits"];
+  "breaker", "firewall", "marginAlertPct", "shareBenchmarks", "seatPlans", "credits", "allowedProviders", "allowedModels"];
 
 const num = (v, min, max, name) => {
   if (!Number.isFinite(v) || v < min || v > max) throw new Error(`${name} must be between ${min} and ${max}`);
@@ -93,6 +95,12 @@ function normalizeSafety(policy, base) {
     if (!Array.isArray(policy.seatPlans) || policy.seatPlans.length > 20) throw new Error("seatPlans must be a list (up to 20)");
     policy.seatPlans = policy.seatPlans.map((p, i) => ({ name: String(p.name || `Plan ${i + 1}`).slice(0, 60), provider: String(p.provider || "anthropic").slice(0, 24),
       priceUsd: num(Number(p.priceUsd), 0, 1e5, `seatPlans[${i}].priceUsd`), coversUsd: num(Number(p.coversUsd), 0, 1e6, `seatPlans[${i}].coversUsd`) }));
+  }
+  for (const k of ["allowedProviders", "allowedModels"]) {
+    if (!Array.isArray(policy[k]) || policy[k].length > 100) throw new Error(`${k} must be a list (up to 100)`);
+    policy[k] = [...new Set(policy[k].map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+    const bad = policy[k].find((x) => !/^[a-z0-9.*:\/_-]{1,80}$/.test(x));
+    if (bad) throw new Error(`${k}: "${bad}" is not a valid name`);
   }
   if (!Array.isArray(policy.credits) || policy.credits.length > 50) throw new Error("credits must be a list (up to 50)");
   policy.credits = policy.credits.map((c, i) => {
@@ -331,4 +339,15 @@ export class Tenants {
     await this.doc.save();
     return tenant;
   }
+}
+
+/** Company allowlists: is this provider/model permitted? Empty lists allow everything. */
+export function allowedBy(policy, providerName, model) {
+  const prov = policy.allowedProviders || [], models = policy.allowedModels || [];
+  if (prov.length && providerName && !prov.includes(String(providerName).toLowerCase())) return false;
+  if (models.length && model) {
+    const m = String(model).toLowerCase();
+    if (!models.some((p) => new RegExp("^" + p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$").test(m))) return false;
+  }
+  return true;
 }
