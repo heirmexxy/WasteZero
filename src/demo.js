@@ -106,11 +106,14 @@ export function demoEvents(now = Date.now()) {
     for (let i = 0, n = Math.round(260 * weekday * growth); i < n; i++) {
       const p = pick(weighted);
       const model = rand() < 0.16 ? "claude-opus-4-7" : rand() < 0.1 ? "claude-haiku-4-5" : "claude-sonnet-4-5";
-      const inTok = Math.round(60000 + rand() * 110000), cached = Math.round(inTok * (0.3 + rand() * 0.35)), out = Math.round(1500 + rand() * 4500);
+      // 12 days ago the team gave its agents a code map, so they stopped re-reading the same files.
+      const mapped = d >= 35 - 12, task = hash(p.id + d + Math.floor(i / 12));
+      const inTok = Math.round((60000 + rand() * 110000) * (mapped ? 0.68 : 1)), cached = Math.round(inTok * (0.3 + rand() * 0.35)), out = Math.round(1500 + rand() * 4500);
       const actual = cost(model, inTok, cached, out), baseline = cost(model, inTok, 0, out);
+      const reads = mapped ? [[hash(task + "r" + i), 3000]] : [[hash(task + "f" + (i % 2)), 5200], [hash(task + "g" + (i % 3)), 3800]];
       const fw = rand() < 0.012 ? { secrets: { aws_access_key: 1 }, pii: {}, secretsAction: "masked", piiAction: null } : null;
       events.push(base({ timestamp: at(), provider: "anthropic", format: "anthropic", tag: "code-agent", requestedModel: model, servedModel: model, promptTokens: inTok, cachedTokens: cached, completionTokens: out,
-        actualCostUsd: r2(actual), baselineCostUsd: r2(baseline), savingsUsd: r2(baseline - actual), optimization: "prompt_cache", personId: p.id, teamId: p.team, sessionKey: `${DEMO_ID}|${p.id}|${hash(p.id + d + Math.floor(i / 12))}`, taskId: `chg-${hash(p.id + d + Math.floor(i / 12))}`, taskType: "code-change", ...(fw ? { firewall: fw } : {}) }));
+        actualCostUsd: r2(actual), baselineCostUsd: r2(baseline), savingsUsd: r2(baseline - actual), optimization: "prompt_cache", personId: p.id, teamId: p.team, sessionKey: `${DEMO_ID}|${p.id}|${hash(p.id + d + Math.floor(i / 12))}`, taskId: `chg-${task}`, taskType: "code-change", toolCalls: ["read_file"], toolResults: reads.length, toolResultHashes: reads, ...(fw ? { firewall: fw } : {}) }));
     }
     // 2) Customer support assistant: conversations (tasks) of 1-4 calls, billing or technical
     for (let k = 0, n = Math.round(330 * (0.7 + weekday * 0.3) * growth); k < n; k++) {
@@ -168,7 +171,7 @@ export function demoEvents(now = Date.now()) {
     if (d >= 35 - 7) for (let k = 0, n = Math.round(7 * (0.5 + weekday * 0.5)); k < n; k++) {
       const taskId = `run-${d}-${k}`, t0 = dayStart + (8 + rand() * 10) * 3600_000;
       let t = t0;
-      const loop = rand() < 0.18, bloat = !loop && rand() < 0.15, injected = rand() < 0.12;
+      const loop = rand() < 0.18, bloat = !loop && rand() < 0.15, injected = rand() < 0.12, rereads = !loop && rand() < 0.25;
       const call = (span, parent, agent, step, model, inTok, out, extra = {}) => {
         const c = cost(model, inTok, 0, out), lat = Math.round(1200 + rand() * 5000);
         events.push(base({ timestamp: new Date(t).toISOString(), latencyMs: lat, provider: model.startsWith("claude") ? "anthropic" : "openai", format: model.startsWith("claude") ? "anthropic" : "openai", tag: "research-agent",
@@ -187,6 +190,7 @@ export function demoEvents(now = Date.now()) {
           ctxTok += bloat && i === 0 ? 9000 + rand() * 6000 : 1500 + rand() * 1500;
           call(span, "plan", "researcher", `Research: ${topic}`, "gpt-4o", Math.round(ctxTok), Math.round(300 + rand() * 400), {
             toolCalls: [j % 2 ? "fetch_page" : "web_search"], ...(j ? { toolResults: 1 } : {}),
+            ...(j && rereads ? { toolResultHashes: [[hash(taskId + "src" + (j % 2)), 5500], [hash(taskId + "notes"), 2500]] } : {}),
             ...(injected && i === 2 && j === 1 ? { firewall: { secrets: {}, pii: {}, secretsAction: null, piiAction: null, injection: { override: 1, exfiltration: 1 }, injectionWhere: ["tool"], injectionAction: "logged" } } : {}), ...(failing ? { toolErrors: 1, toolErrorNames: ["fetch_page"], toolCalls: ["fetch_page"], fingerprint: hash(taskId + "loop") } : {}) });
         }
       });

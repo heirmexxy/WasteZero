@@ -12,7 +12,7 @@ import { listRuns, buildTrace } from "./traces.js";
 import { residencyReport } from "./residency.js";
 import { ssoOf, setGoogleSso, googleEnabled } from "./sso.js";
 import { vendorReport, setVendors, vendorsView, syncVendors } from "./vendors.js";
-import { unitEconomics, outcomesFor, sealedReceipts, verifyReceipt, verifyChain, receiptsCsv, tasksFrom, buildReceipt } from "./receipts.js";
+import { compareAround, unitEconomics, outcomesFor, sealedReceipts, verifyReceipt, verifyChain, receiptsCsv, tasksFrom, buildReceipt } from "./receipts.js";
 import { signToken, verifyToken } from "./tokens.js";
 import { receiptHtml } from "./receipt-view.js";
 import { layout, sendHtml } from "./ui.js";
@@ -75,6 +75,11 @@ export async function handleInsightsApi(ctx, req, res, tenant, api, url, { json,
     return json(res, 200, buildTrace(task.events, { taskId }));
   }
   // ---- tasks, outcomes and receipts
+  if (m === "GET" && api === "/receipts/compare") {
+    try {
+      return json(res, 200, compareAround(tenant, await ctx.events.all(), await outcomesFor(ctx, tenant.id), { taskType: url.searchParams.get("taskType") || null, changeAt: url.searchParams.get("change"), days: url.searchParams.get("days") }));
+    } catch (e) { return json(res, 400, { error: e.message }); }
+  }
   if (m === "GET" && api === "/receipts") {
     const events = await ctx.events.all();
     const outcomes = await outcomesFor(ctx, tenant.id);

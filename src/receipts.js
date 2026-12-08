@@ -252,3 +252,40 @@ export async function sealTask(ctx, tenant, taskId) {
   const out = (await outcomesFor(ctx, tenant.id)).get(taskId) || null;
   return sealReceipt(ctx, buildReceipt(tenant, task, out, ctx.rules.forTenant(tenant.id)));
 }
+
+/**
+ * Before and after a change (a new tool, model, prompt or workflow) for one kind of task: cost per
+ * task, cost per success, calls and tokens per task, success rate. Equal windows either side of the
+ * change date; the change day itself is left out. A neutral way to check claims like "this tool
+ * cuts our agent costs".
+ */
+export function compareAround(tenant, events, outcomes, { taskType, changeAt, days = 14, now = Date.now() }) {
+  const change = Date.parse(changeAt);
+  if (!Number.isFinite(change)) throw new Error("Pick the date of the change");
+  const span = Math.max(1, Math.min(90, Number(days) || 14)) * 86400_000;
+  const all = tasksFrom(events, tenant.id, { since: change - span });
+  const side = (from, to) => {
+    const x = { tasks: 0, reported: 0, successes: 0, costUsd: 0, calls: 0, tokens: 0 };
+    for (const t of all.values()) {
+      const at = Date.parse(t.events[0].timestamp);
+      if (at < from || at >= to) continue;
+      const o = outcomes.get(t.taskId);
+      if (taskType && (t.taskType || o?.taskType) !== taskType) continue;
+      x.tasks++; x.calls += t.events.length;
+      x.costUsd += t.events.reduce((a, e) => a + (e.actualCostUsd || 0), 0);
+      x.tokens += t.events.reduce((a, e) => a + (e.promptTokens || 0) + (e.completionTokens || 0), 0);
+      if (o) { x.reported++; if (o.success) x.successes++; }
+    }
+    return { tasks: x.tasks, costUsd: r2(x.costUsd), costPerTaskUsd: x.tasks ? r6(x.costUsd / x.tasks) : null,
+      costPerSuccessUsd: x.successes ? r6(x.costUsd * (x.reported / x.tasks) / x.successes) : null,
+      successRate: x.reported ? r6(x.successes / x.reported) : null, callsPerTask: x.tasks ? r2(x.calls / x.tasks) : null, tokensPerTask: x.tasks ? Math.round(x.tokens / x.tasks) : null };
+  };
+  const dayStart = Math.floor(change / 86400_000) * 86400_000;
+  const before = side(dayStart - span, dayStart), after = side(dayStart + 86400_000, Math.min(now, dayStart + 86400_000 + span));
+  const pct = (a, b) => (a != null && b != null && a > 0 ? Math.round(((b - a) / a) * 1000) / 10 : null);
+  const enough = before.tasks >= 20 && after.tasks >= 20;
+  return { taskType: taskType || null, changeAt: new Date(dayStart).toISOString().slice(0, 10), days: span / 86400_000, before, after, enough,
+    change: { costPerTaskPct: pct(before.costPerTaskUsd, after.costPerTaskUsd), costPerSuccessPct: pct(before.costPerSuccessUsd, after.costPerSuccessUsd), tokensPerTaskPct: pct(before.tokensPerTask, after.tokensPerTask),
+      successRatePts: before.successRate != null && after.successRate != null ? Math.round((after.successRate - before.successRate) * 1000) / 10 : null },
+    note: enough ? null : "Fewer than 20 tasks on one side: treat this as an early signal, not a result." };
+}

@@ -15,6 +15,8 @@
  * growing, one step eating most of the budget, calls that failed.
  */
 
+import { createHash } from "node:crypto";
+
 const r6 = (n) => Math.round(n * 1e6) / 1e6;
 export const sanitizeSpan = (v) => { const s = String(v || "").trim().slice(0, 80); return /^[\w.:\/#@+-]{1,80}$/.test(s) ? s : null; };
 export const sanitizeLabel = (v) => { const s = String(v || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 80); return s || null; };
@@ -58,15 +60,18 @@ export function toolFields(body, data, format = "openai") {
     for (const t of asked.tool_calls || []) if (t?.id) names.set(t.id, t.function?.name);
     if (Array.isArray(asked.content)) for (const b of asked.content) if (b?.type === "tool_use") names.set(b.id, b.name);
   }
-  let results = 0, errors = 0; const errored = [];
+  let results = 0, errors = 0; const errored = [], seen = [];
   for (const m of msgs.slice(i + 1)) {
     const blocks = m?.role === "tool" ? [{ id: m.tool_call_id, text: textOf(m.content), isErr: false }]
       : Array.isArray(m?.content) ? m.content.filter((b) => b?.type === "tool_result").map((b) => ({ id: b.tool_use_id, text: textOf(b.content), isErr: b.is_error === true })) : [];
     for (const b of blocks) {
       results++;
+      // A short fingerprint and size of each tool result (never the text), to spot the same file or output fed again.
+      if (b.text && b.text.length >= 200 && seen.length < 12) seen.push([createHash("sha256").update(b.text).digest("hex").slice(0, 10), Math.ceil(b.text.length / 4)]);
       if (b.isErr || ERRORISH.test(b.text.slice(0, 2000))) { errors++; const n = names.get(b.id); if (n && errored.length < 6) errored.push(String(n).slice(0, 60)); }
     }
   }
+  if (seen.length) out.toolResultHashes = seen;
   if (results) { out.toolResults = results; if (errors) { out.toolErrors = errors; if (errored.length) out.toolErrorNames = errored; } }
   return out;
 }
@@ -186,6 +191,19 @@ function findAnomalies(flat, total) {
     const median = own[Math.floor(own.length / 2)] || 0;
     for (const n of flat) if (n.costUsd > 0.5 * total && n.costUsd > 3 * Math.max(median, 1e-9)) add(n, "hot_step", "low", `Took ${Math.round((n.costUsd / total) * 100)}% of this run's cost${n.models.length ? ` on ${n.models.join(", ")}` : ""}. Check whether a smaller model or less context would do.`);
   }
+  // Re-reading: the same file or tool output fed to the model again and again across the run.
+  const firstSeen = new Map(); let repeats = 0, repeatTok = 0, repeatCost = 0; let worstNode = null, worstN = 0;
+  const perNode = new Map();
+  for (const n of flat) for (const e of n.calls) for (const [h, tok] of e.toolResultHashes || []) {
+    if (firstSeen.has(h)) {
+      repeats++; repeatTok += tok;
+      const share = e.promptTokens ? Math.min(1, tok / e.promptTokens) : 0;
+      repeatCost += (e.actualCostUsd || 0) * share;
+      const c = (perNode.get(n) || 0) + 1; perNode.set(n, c); if (c > worstN) { worstN = c; worstNode = n; }
+    } else firstSeen.set(h, true);
+  }
+  if (repeats >= 5 && worstNode) add(worstNode, "rereading", repeats >= 15 ? "high" : "medium",
+    `Read the same files or tool outputs ${repeats} more times (about ${repeatTok.toLocaleString()} tokens). A code map such as Graphify, or keeping results the agent already has, avoids re-reading.`, repeatCost);
   const rank = { high: 0, medium: 1, low: 2 };
   return out.sort((a, b) => rank[a.severity] - rank[b.severity] || (b.wasteUsd || 0) - (a.wasteUsd || 0));
 }
@@ -213,7 +231,7 @@ export function listRuns(events, tenantId, { days = 7, limit = 100 } = {}) {
   }
   const runs = [];
   for (const [taskId, list] of by) {
-    if (!list.some((e) => e.spanId || e.toolCalls || e.toolResults || e.agent)) continue;
+    if (!list.some((e) => e.spanId || e.agent) && !(list.length >= 2 && list.some((e) => e.toolCalls || e.toolResults))) continue;
     const t = buildTrace(list, { taskId });
     const issues = t.anomalies.filter((a) => a.severity !== "low");
     runs.push({ taskId, taskType: t.taskType, startedAt: t.startedAt, durationMs: t.durationMs, calls: t.calls, steps: t.steps, agents: t.agents, depth: t.depth,

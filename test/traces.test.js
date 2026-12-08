@@ -68,3 +68,32 @@ test("end to end: span headers and tool results become a trace via the API and t
   assert.doesNotThrow(() => new vm.Script(js));
   await s.close();
 });
+
+test("re-reading: the same tool output fed again is flagged; only fingerprints are kept", async () => {
+  const { toolFields: tf } = await import("../src/traces.js");
+  const file = "x".repeat(4000);
+  const body = { messages: [{ role: "assistant", content: null, tool_calls: [{ id: "a", function: { name: "read_file" } }] }, { role: "tool", tool_call_id: "a", content: file }] };
+  const f = tf(body, null);
+  assert.equal(f.toolResultHashes.length, 1); assert.equal(f.toolResultHashes[0][1], 1000);
+  assert.ok(!JSON.stringify(f).includes("xxxx"));
+  const ts = (i) => new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+  const ev = Array.from({ length: 7 }, (_, i) => ({ timestamp: ts(i), actualCostUsd: 0.1, promptTokens: 5000, status: 200, ...f }));
+  const t = buildTrace(ev, { taskId: "r" });
+  const a = t.anomalies.find((x) => x.kind === "rereading");
+  assert.ok(a && /6 more times/.test(a.text) && a.wasteUsd > 0);
+});
+
+test("before and after a change: cost and tokens per task either side of the date", async () => {
+  const { compareAround } = await import("../src/receipts.js");
+  const now = Date.UTC(2026, 5, 30), DAY = 86400_000, change = now - 10 * DAY;
+  const ev = [];
+  for (let d = 1; d <= 9; d++) for (let k = 0; k < 3; k++) {
+    ev.push({ tenantId: "t", taskId: `b${d}${k}`, taskType: "code-change", timestamp: new Date(change - d * DAY).toISOString(), actualCostUsd: 1, promptTokens: 1000 });
+    ev.push({ tenantId: "t", taskId: `a${d}${k}`, taskType: "code-change", timestamp: new Date(change + d * DAY).toISOString(), actualCostUsd: 0.6, promptTokens: 700 });
+  }
+  const outcomes = new Map(ev.map((e) => [e.taskId, { success: true }]));
+  const c = compareAround({ id: "t" }, ev, outcomes, { taskType: "code-change", changeAt: new Date(change).toISOString(), days: 10, now });
+  assert.equal(c.before.tasks, 27); assert.equal(c.after.tasks, 27);
+  assert.equal(c.change.costPerTaskPct, -40); assert.equal(c.change.tokensPerTaskPct, -30); assert.equal(c.enough, true);
+  assert.throws(() => compareAround({ id: "t" }, ev, outcomes, { changeAt: "nope" }), /date/);
+});
