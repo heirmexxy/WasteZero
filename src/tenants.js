@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { JsonDoc } from "./store.js";
 import { sha256 } from "./util.js";
 
-export const OPTIMIZATIONS = ["cache", "route", "prompt_cache"];
+export const OPTIMIZATIONS = ["cache", "route", "prompt_cache", "semantic"];
 const newKey = () => "wz_" + randomBytes(24).toString("base64url");
 const keyHint = (k) => `${k.slice(0, 6)}…${k.slice(-4)}`;
 const keyId = () => "k_" + randomBytes(5).toString("hex");

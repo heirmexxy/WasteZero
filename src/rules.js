@@ -59,7 +59,7 @@ export class Rules {
   }
 
   async add({ tenantId, type, match, target = null, evidence = {}, estMonthlySavingsUsd = null }, actor) {
-    if (!["cache", "route"].includes(type)) throw new Error("type must be cache or route");
+    if (!["cache", "route", "semantic"].includes(type)) throw new Error("type must be cache, route or semantic");
     if (!match?.model) throw new Error("match.model is required");
     if (type === "route" && (!target || target === match.model)) throw new Error("route rules need a different target model");
     const now = new Date().toISOString();
@@ -82,8 +82,8 @@ export class Rules {
       throw Object.assign(new Error(`Cannot move a rule from ${rule.state} to ${to}`), { status: 409 });
     }
     // A cheaper model must prove itself in shadow first, unless a human decides otherwise.
-    if (rule.type === "route" && rule.state === "proposed" && to === "active" && actor !== "admin") {
-      throw Object.assign(new Error("Route rules must pass shadow testing before going live"), { status: 409 });
+    if ((rule.type === "route" || rule.type === "semantic") && rule.state === "proposed" && to === "active" && actor !== "admin") {
+      throw Object.assign(new Error("This change must pass shadow testing before going live"), { status: 409 });
     }
     const now = new Date().toISOString();
     rule.history.push({ at: now, from: rule.state, to, actor, reason });

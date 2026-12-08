@@ -132,6 +132,9 @@ curl ${base}/v1/unit-economics?days=30 -H "Authorization: Bearer wz_..."</pre>
 curl ${base}/v1/tasks/run-1842/trace -H "Authorization: Bearer wz_..."
 curl ${base}/v1/runs?days=7 -H "Authorization: Bearer wz_..."</pre>
 <p class="small muted">Only tool names and counts are kept, never their arguments or results. Runs are under <em>Agent runs</em> in the dashboard.</p>
+<h2 id="similar">Reuse answers to similar questions</h2>
+<p>For features where people ask the same thing in different words (support, FAQ bots, search answers), open <em>Approvals</em> and choose <em>Test it</em> next to the feature. WasteZero compares each question's meaning with recent ones. While testing, nothing changes: when an earlier answer would have been reused, the request still goes to your provider and the two answers are compared. Once enough reused answers match fresh ones, you approve it and similar questions are answered instantly from the earlier answer (response header <code>x-wastezero-cache: similar</code>). Live, a small share is still re-checked, and it pauses itself if answers drift.</p>
+<p>It's strict on purpose: only one-question requests without tools or streaming, the same model and system prompt, and every number, email, link, code and quoted text must match exactly, so "order 1234" never gets the answer for "order 1243". It's off when your company keeps no prompts or answers.</p>
 <h2 id="sso">Single sign-on with Google</h2>
 <p>People sign in with their Google account: your account email and the dashboard admins you list get the dashboard, and people in WasteZero for Teams get their own budget page. Under <em>Security</em>, set your Google Workspace domain so only accounts from it are accepted, and tick <em>Require Google</em> to switch off emailed sign-in links for your company. Signing in with your WasteZero API key always works, so you can't lock yourself out.</p>
 <h2 id="subscriptions">Subscriptions and shadow AI</h2>

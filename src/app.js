@@ -22,6 +22,7 @@ import { handlePublic, PUBLIC_PATHS } from "./public.js";
 import { SpendMeter, LoopDetector, checkRequest, meterAndCheck } from "./guard.js";
 import { toolCallsOf, buildTrace } from "./traces.js";
 import { regionOf, inRegion, noContentStorage } from "./residency.js";
+import { SemanticCache, questionOf, guardOf, embed, cosine, answerOf, DEFAULT_THRESHOLD, ANSWER_MATCH, AUDIT_RATE } from "./semantic.js";
 import { WalletLedger, walletGate, walletCharge, autoModelFor, walletView, credit, walletOf } from "./wallet.js";
 import { teamsGate, storedProviderKeys } from "./teams.js";
 import { shieldRequest } from "./shield.js";
@@ -136,7 +137,8 @@ export async function createApp(config, { fetch: fetchImpl = globalThis.fetch, l
     breaker: new Breaker(),
     deferred: new DeferredJobs(file("deferred.json")),
     receipts: new ReceiptStore(file("outcomes.jsonl"), file("receipts.jsonl")),
-    wallet: new WalletLedger(file("wallet.jsonl"))
+    wallet: new WalletLedger(file("wallet.jsonl")),
+    semantic: new SemanticCache()
   };
   ctx.settings = new Settings(file("settings.json"), config);
   await ctx.tenants.init();
@@ -538,6 +540,19 @@ async function handleChat(ctx, req, res, tenant) {
     }
   }
 
+  // Similar-question reuse: an approved (or testing) semantic rule for this feature.
+  const sem = noContentStorage(tenant.policy) || decision.routeRule ? null : await semanticLookup(ctx, tenant, body, tag);
+  if (sem?.serve) {
+    const d = sem.hit.entry.data;
+    send(res, 200, d, { "x-wastezero-cache": "similar", "x-wastezero-similarity": sem.hit.sim.toFixed(3) });
+    const baseline = estimateCost(body.model, d.usage, config.modelRates, "openai", provider.pricing);
+    const t = tokensFromUsage(d.usage);
+    await record(ctx, { ...base, servedModel: d.model, promptTokens: t.prompt, cachedTokens: t.cached, completionTokens: t.completion,
+      totalTokens: t.prompt + t.completion, actualCostUsd: sem.embedCostUsd, baselineCostUsd: baseline, savingsUsd: Math.max(0, baseline - sem.embedCostUsd),
+      optimization: "semantic_cache", similarity: Math.round(sem.hit.sim * 1000) / 1000, ruleId: sem.rule.id, status: 200, latencyMs: Date.now() - receivedAt, keySource });
+    return;
+  }
+
   const forwarded = { ...body, model: decision.effectiveModel };
   const meta = { ...base, optimization: decision.routeRule ? "route" : null, ruleId: decision.routeRule?.id ?? null, keySource };
   const extraHeaders = decision.routeRule ? { "x-wastezero-routed-from": body.model } : {};
@@ -572,10 +587,12 @@ async function handleChat(ctx, req, res, tenant) {
   const event = { ...meta, servedModel, ...costs(ctx, meta, servedModel, data?.usage, !!decision.routeRule, ok, { provider }), status,
     finishReason: data?.choices?.[0]?.finish_reason ?? null, ...toolCallsOf(data), latencyMs: Date.now() - started, overheadMs };
   if (ok && decision.cacheRule) ctx.cache.set(tenant.id, fp, { data }, tenant.policy.cacheTtlSec);
+  if (sem) event.actualCostUsd = (event.actualCostUsd || 0) + sem.embedCostUsd;     // the question's embedding
   try { meterAndCheck(ctx, event); } catch (error) { ctx.log.error("spend check failed:", error.message); }
   // Answer the customer first; bookkeeping must never turn a paid answer into an error.
   send(res, status, data ?? { error: { message: "Provider returned a non-JSON response" } }, { ...passthroughHeaders(upstream.headers), ...extraHeaders, "x-wastezero-overhead-ms": String(overheadMs) });
   await record(ctx, event, { metered: true });
+  if (ok && sem) semanticAfter(ctx, tenant, sem, data, event).catch((error) => ctx.log.error("similar-question check failed:", error.message));
   if (ok && decision.evaluation) {
     runEvaluation(ctx, { tenant, rule: decision.evaluation.rule, mode: decision.evaluation.mode, body, primary: data })
       .catch((error) => ctx.log.error("evaluation failed:", error.message));
@@ -1223,4 +1240,49 @@ async function handleAdmin(ctx, req, res, url) {
   }
 
   return send(res, 404, { error: "Not found" });
+}
+
+
+// ---------------------------------------------------------------- similar-question reuse
+
+async function semanticLookup(ctx, tenant, body, tag) {
+  const rule = ctx.rules.match(tenant.id, "semantic", body.model, tag, "active") || ctx.rules.match(tenant.id, "semantic", body.model, tag, "shadow");
+  if (!rule) return null;
+  const q = questionOf(body);
+  if (!q) return null;
+  let emb;
+  try { emb = await embed(ctx, [q.question]); } catch (error) { ctx.log.error("embedding failed:", error.message); return null; }
+  if (!emb) return null;
+  const key = ctx.semantic.key(tenant.id, body.model, rule.match.tag, q.systemHash);
+  const guard = guardOf(q.question);
+  const hit = ctx.semantic.lookup(key, emb.vecs[0], guard, tenant.policy.cacheTtlSec);
+  const threshold = rule.threshold || DEFAULT_THRESHOLD;
+  const near = hit && hit.sim >= threshold ? hit : null;
+  const audit = rule.state === "active" && near && (ctx.random || Math.random)() < AUDIT_RATE;
+  return { rule, key, guard, vec: emb.vecs[0], embedCostUsd: emb.costUsd, hit: near, serve: rule.state === "active" && !!near && !audit, check: !!near };
+}
+
+/** After a real answer: keep it for reuse, and when a similar earlier answer existed, compare the two. */
+async function semanticAfter(ctx, tenant, sem, data, event) {
+  const answer = answerOf(data);
+  if (!answer || data?.choices?.[0]?.finish_reason === "length") return;
+  const [ans] = (await embed(ctx, [answer.slice(0, 8000)]))?.vecs || [];
+  if (!ans) return;
+  if (!sem.check) { ctx.semantic.store(sem.key, { vec: sem.vec, guard: sem.guard, data, answerVec: ans }); return; }
+  const same = cosine(ans, sem.hit.entry.answerVec) >= ANSWER_MATCH;
+  const rule = ctx.rules.get(sem.rule.id);
+  if (!rule) return;
+  const st = rule.state === "shadow" ? rule.stats.shadow : rule.stats.audit;
+  st.n++; if (same) st.passed++;
+  if (rule.state === "shadow") { st.referenceCostUsd += event.actualCostUsd || 0; }
+  else {
+    st.recent = [...(st.recent || []), same ? 1 : 0].slice(-50);
+    const rate = st.recent.reduce((a, b) => a + b, 0) / st.recent.length;
+    if (st.recent.length >= 20 && rate < 0.85) {
+      await ctx.rules.transition(rule.id, "paused", { actor: "system", reason: `Paused: reused answers matched fresh ones only ${Math.round(rate * 100)}% of the time lately` });
+      ctx.semantic.clearTenant(tenant.id);
+      return;
+    }
+  }
+  await ctx.rules.doc.save();
 }

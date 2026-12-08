@@ -242,6 +242,9 @@ function demoRules(now = Date.now()) {
       ], createdAt: iso(now - 5 * DAY), updatedAt: iso(now - 4 * DAY), history: [{ at: iso(now - 5 * DAY), from: null, to: "proposed", actor: "operator", reason: "created" }, { at: iso(now - 4 * DAY), from: "proposed", to: "shadow", actor: "customer", reason: "Customer approved testing" }] },
     { id: "r_demo_cache1", tenantId: DEMO_ID, type: "cache", match: { model: "gpt-4o-mini", tag: "search-answers" }, target: null, state: "active", estMonthlySavingsUsd: 210,
       evidence: { reason: "31% of search questions repeat word for word within a day" }, stats: stats({ n: 0, passed: 0 }, { n: 0, passed: 0, recent: [] }), samples: [], createdAt: iso(now - 30 * DAY), updatedAt: iso(now - 30 * DAY), history: [] },
+    { id: "r_demo_sem1", tenantId: DEMO_ID, type: "semantic", match: { model: "gpt-4o", tag: "billing-support" }, target: null, state: "shadow", estMonthlySavingsUsd: 380,
+      evidence: { startedBy: "customer" }, stats: stats({ n: 27, passed: 26, referenceCostUsd: 3.9, candidateCostUsd: 0 }, { n: 0, passed: 0, recent: [] }), samples: [], createdAt: iso(now - 3 * DAY), updatedAt: iso(now - 3 * DAY),
+      history: [{ at: iso(now - 3 * DAY), from: null, to: "proposed", actor: "customer", reason: "created" }, { at: iso(now - 3 * DAY), from: "proposed", to: "shadow", actor: "customer", reason: "Customer started testing similar-question reuse" }] },
     { id: "r_demo_route3", tenantId: DEMO_ID, type: "route", match: { model: "claude-opus-4-7", tag: "code-agent" }, target: "claude-sonnet-4-5", state: "proposed", estMonthlySavingsUsd: 2350,
       evidence: { reason: "Short edits and test runs on the top model: 61% of Opus calls are under 2,000 output tokens" }, stats: stats({ n: 0, passed: 0, referenceCostUsd: 0, candidateCostUsd: 0, evalSpendUsd: 0 }, { n: 0, passed: 0, recent: [] }), samples: [], createdAt: iso(now - 1 * DAY), updatedAt: iso(now - 1 * DAY), history: [] }
   ];

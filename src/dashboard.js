@@ -1,5 +1,6 @@
 import { customerFromSession, fromDashboard } from "./accounts.js";
 import { layout, sendHtml, icon } from "./ui.js";
+import { noContentStorage } from "./residency.js";
 import { demoContext, sandboxBlocked, newSandboxId, validSandboxId, resetSandbox } from "./demo.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -33,11 +34,12 @@ function ruleView(r, policy) {
   const s = r.stats.shadow, a = r.stats.audit;
   const passRate = s.n ? s.passed / s.n : null;
   const measuredCut = s.referenceCostUsd > 0 ? 1 - s.candidateCostUsd / s.referenceCostUsd : null;
-  const ready = r.state === "shadow" && s.n >= policy.minSamples && passRate >= policy.minQuality;
+  const bar = r.type === "semantic" ? Math.max(policy.minQuality, 0.9) : policy.minQuality;
+  const ready = r.state === "shadow" && s.n >= policy.minSamples && passRate >= bar;
   return {
     id: r.id, type: r.type, state: r.state, match: r.match, target: r.target, estMonthlySavingsUsd: r.estMonthlySavingsUsd,
     evidence: r.evidence, createdAt: r.createdAt, updatedAt: r.updatedAt,
-    test: { samples: s.n, needed: policy.minSamples, passRate, minQuality: policy.minQuality, measuredCostCut: measuredCut, readyToApprove: ready },
+    test: { samples: s.n, needed: policy.minSamples, passRate, minQuality: bar, measuredCostCut: measuredCut, readyToApprove: ready },
     live: { checks: a.n, passed: a.passed, recentPassRate: a.recent.length ? a.recent.reduce((x, y) => x + y, 0) / a.recent.length : null },
     samples: r.samples || [],
     history: r.history.slice(-5)
@@ -112,6 +114,32 @@ export async function handleApp(ctx, req, res, url) {
   if (m === "GET" && api === "/economics") return json(res, 200, economics({ events: await ctx.events.all(), tenant }));
 
   if (m === "GET" && api === "/rules") return json(res, 200, { rules: ctx.rules.forTenant(tenant.id).map((r) => ruleView(r, tenant.policy)).reverse() });
+  if (m === "GET" && api === "/rules/semantic/candidates") {
+    const since = Date.now() - 30 * 86400_000, by = new Map();
+    for (const e of await ctx.events.all()) {
+      if (e.tenantId !== tenant.id || e.stream || e.format !== "openai" || !e.requestedModel?.length || e.status >= 400 || Date.parse(e.timestamp) < since) continue;
+      if (String(e.requestedModel).startsWith("wz/")) continue;
+      const k = `${e.requestedModel}|${e.tag || ""}`;
+      const x = by.get(k) || { model: e.requestedModel, tag: e.tag || null, requests: 0, costUsd: 0 };
+      x.requests++; x.costUsd += e.actualCostUsd || 0; by.set(k, x);
+    }
+    const taken = new Set(ctx.rules.forTenant(tenant.id).filter((r) => r.type === "semantic" && ["proposed", "shadow", "active", "paused"].includes(r.state)).map((r) => `${r.match.model}|${r.match.tag || ""}`));
+    return json(res, 200, { embeddings: !!ctx.config.providers.openai?.serverKey, candidates: [...by.values()].filter((x) => x.requests >= 20 && !taken.has(`${x.model}|${x.tag || ""}`)).sort((a, b) => b.costUsd - a.costUsd).slice(0, 12).map((x) => ({ ...x, costUsd: Math.round(x.costUsd * 100) / 100 })) });
+  }
+  if (m === "POST" && api === "/rules/semantic") {
+    let b; try { b = await readJson(req); } catch (e) { return json(res, 400, { error: e.message }); }
+    if (!ctx.config.providers.openai?.serverKey) return json(res, 400, { error: "Similar-question reuse needs an OpenAI key on this WasteZero server (for embeddings)." });
+    if (noContentStorage(fresh().policy)) return json(res, 400, { error: "Your company keeps no prompts or answers (Security → Data residency), so answers can't be reused." });
+    const model = String(b.model || "").trim(), tag = b.tag ? String(b.tag).trim().toLowerCase() : null;
+    if (!model) return json(res, 400, { error: "Pick a model" });
+    if (ctx.rules.covered(tenant.id, "semantic", { model, tag }, 0)) return json(res, 409, { error: "There's already a similar-question rule for this feature" });
+    const rule = await ctx.rules.add({ tenantId: tenant.id, type: "semantic", match: { model, tag }, evidence: { startedBy: "customer" } }, "customer");
+    await ctx.rules.transition(rule.id, "shadow", { actor: "customer", reason: "Customer started testing similar-question reuse" });
+    const allowed = new Set(fresh().policy.allowedOptimizations);
+    if (!allowed.has("semantic")) { allowed.add("semantic"); await ctx.tenants.update(tenant.id, { policy: { allowedOptimizations: [...allowed] } }); }
+    await note(ctx, { actor: "customer", level: "info", tenantId: tenant.id, ruleId: rule.id, action: "rule:shadow", message: `${tenant.name}: testing similar-question reuse for ${model}${tag ? " / " + tag : ""}` });
+    return json(res, 200, { rule: ruleView(ctx.rules.get(rule.id), fresh().policy) });
+  }
   let match = api.match(/^\/rules\/([\w-]+)\/(approve|reject|pause|resume)$/);
   if (m === "POST" && match) {
     const rule = ctx.rules.get(match[1]);
@@ -120,7 +148,7 @@ export async function handleApp(ctx, req, res, url) {
     let to, reason;
     try {
       if (action === "approve") {
-        if (rule.state === "proposed") { to = rule.type === "route" ? "shadow" : "active"; reason = rule.type === "route" ? "Customer approved testing" : "Customer approved"; }
+        if (rule.state === "proposed") { const test = rule.type === "route" || rule.type === "semantic"; to = test ? "shadow" : "active"; reason = test ? "Customer approved testing" : "Customer approved"; }
         else if (rule.state === "shadow") {
           const v = ruleView(rule, tenant.policy).test;
           if (!v.readyToApprove) return json(res, 409, { error: `Still testing: ${v.samples}/${v.needed} samples${v.passRate != null ? `, ${Math.round(v.passRate * 100)}% acceptable (needs ${Math.round(v.minQuality * 100)}%)` : ""}.` });
@@ -136,6 +164,7 @@ export async function handleApp(ctx, req, res, url) {
       await ctx.rules.transition(rule.id, to, { actor: "customer", reason });
     } catch (error) { return json(res, error.status || 400, { error: error.message }); }
     if (rule.type === "cache" && to !== "active") ctx.cache.clearTenant(tenant.id);
+    if (rule.type === "semantic" && !["active", "shadow"].includes(to)) ctx.semantic?.clearTenant(tenant.id);
     await note(ctx, { actor: "customer", level: "info", tenantId: tenant.id, ruleId: rule.id, action: `rule:${to}`, message: `${tenant.name}: ${reason}` });
     return json(res, 200, { rule: ruleView(ctx.rules.get(rule.id), fresh().policy) });
   }
@@ -266,15 +295,16 @@ R.savings=async()=>{const w=await api("/waste");
  view.innerHTML='<div class="grid4"><div class="card"><div class="stat">'+usd(w.monthlyWasteUsd)+'</div><div class="small muted">waste found, per month</div></div><div class="card"><div class="stat">'+usd(w.savedSoFarUsd)+'</div><div class="small muted">saved in the last '+w.windowDays+' days</div></div><div class="card"><div class="stat">'+usd(w.monthlySpendUsd)+'</div><div class="small muted">monthly spend at current rate</div></div></div>'+
  (w.findings.length?w.findings.map(f=>'<div class="finding"><span class="tag '+(f.confidence==="estimated"?"est":"")+'">'+f.confidence+'</span><h3 style="margin-top:6px">'+esc(f.title)+'</h3><p class="money">'+usd(f.monthlyUsd)+' / month</p><p class="small">'+esc(f.detail)+'</p><p class="small muted">Fix: '+esc(f.fix)+'</p></div>').join(""):'<p class="muted" style="margin-top:14px">No waste found yet. This fills in as traffic flows.</p>')+
  '<p class="tiny muted">Some findings touch the same spend; the headline counts each dollar once.</p>';};
-function ruleTitle(r){return r.type==="route"?'Use '+esc(r.target)+' instead of '+esc(r.match.model):r.type==="cache"?'Reuse answers to repeated '+esc(r.match.model)+' requests':'Prompt caching for '+esc(r.match.model);}
+function ruleTitle(r){if(r.type==="semantic")return 'Reuse answers to similar '+esc(r.match.model)+' questions';return r.type==="route"?'Use '+esc(r.target)+' instead of '+esc(r.match.model):r.type==="cache"?'Reuse answers to repeated '+esc(r.match.model)+' requests':'Prompt caching for '+esc(r.match.model);}
 const STATE={proposed:["Proposed","warn"],shadow:["Testing","warn"],active:["Live","" ],paused:["Paused","grey"],rejected:["Declined","grey"],rolled_back:["Rolled back","bad"]};
-R.approvals=async()=>{const {rules}=await api("/rules");
+R.approvals=async()=>{const {rules}=await api("/rules");let sc={candidates:[]};try{sc=await api("/rules/semantic/candidates")}catch(e){}
  view.innerHTML='<p class="muted small">WasteZero proposes changes from your traffic. A cheaper model is first tested on a sample of your real requests (your answers are not affected) and only goes live when you approve and it meets your quality bar.</p>'+(rules.length?rules.map(r=>{const s=STATE[r.state]||[r.state,"grey"];const t=r.test;
-  const proof=r.type==="route"?'<p class="small">Quality tests: <strong>'+t.samples+'/'+t.needed+'</strong> samples'+(t.passRate!=null?', <strong>'+pct(t.passRate)+'</strong> acceptable (bar '+pct(t.minQuality)+')':'')+(t.measuredCostCut!=null?', measured cost cut <strong>'+pct(t.measuredCostCut)+'</strong>':'')+(r.live.checks?' · live checks '+r.live.passed+'/'+r.live.checks:'')+'</p>':'';
+  const proof=r.type==="semantic"?'<p class="small">'+(r.state==="shadow"?'Testing: <strong>'+t.samples+'/'+t.needed+'</strong> would-be reuses checked against a fresh answer'+(t.passRate!=null?', <strong>'+pct(t.passRate)+'</strong> matched (bar '+pct(t.minQuality)+')':''):'Live'+(r.live.checks?' · re-checks '+r.live.passed+'/'+r.live.checks+' matched':''))+'. Only simple one-question requests; every number, email and code must match exactly.</p>':r.type==="route"?'<p class="small">Quality tests: <strong>'+t.samples+'/'+t.needed+'</strong> samples'+(t.passRate!=null?', <strong>'+pct(t.passRate)+'</strong> acceptable (bar '+pct(t.minQuality)+')':'')+(t.measuredCostCut!=null?', measured cost cut <strong>'+pct(t.measuredCostCut)+'</strong>':'')+(r.live.checks?' · live checks '+r.live.passed+'/'+r.live.checks:'')+'</p>':'';
   const samples=r.samples.length?'<details><summary class="small">Side-by-side examples ('+r.samples.length+')</summary>'+r.samples.slice().reverse().map(x=>'<div style="margin:10px 0"><p class="tiny muted">'+when(x.at)+' · '+(x.passed?'<span class="tag">acceptable</span>':'<span class="tag bad">not acceptable</span>')+(x.score!=null?' score '+x.score+'/10':'')+'</p><p class="small"><strong>Request:</strong> '+esc(x.request)+'</p><div class="side"><div><strong>'+esc(x.originalModel)+'</strong> ('+usd(x.originalCostUsd,5)+')\\n'+esc(x.original)+'</div><div><strong>'+esc(x.cheaperModel)+'</strong> ('+usd(x.cheaperCostUsd,5)+')\\n'+esc(x.cheaper)+'</div></div></div>').join("")+'</details>':(r.type==="route"?'<p class="tiny muted">Turn on "keep test samples" in settings to see example answers side by side.</p>':'');
   const btn=[];if(r.state==="proposed")btn.push(['approve',r.type==="route"?'Approve testing':'Approve','good']);if(r.state==="shadow")btn.push(['approve',t.readyToApprove?'Approve going live':'Approve when tests pass',t.readyToApprove?'good':'alt']);
   if(["proposed","shadow"].includes(r.state))btn.push(['reject','Decline','alt']);if(r.state==="active")btn.push(['pause','Pause','alt']);if(r.state==="paused")btn.push(['resume','Resume','good']);
-  return '<div class="card" style="margin:12px 0"><span class="tag '+s[1]+'">'+s[0]+'</span> <span class="tag grey">'+(r.match.tag?'feature: '+esc(r.match.tag):'all features')+'</span><h3 style="margin-top:8px">'+ruleTitle(r)+'</h3><p class="money">'+(r.estMonthlySavingsUsd!=null?'≈ '+usd(r.estMonthlySavingsUsd)+' / month':'')+'</p>'+proof+samples+'<div class="row">'+btn.map(b=>'<button class="btn sm '+b[2]+'" data-a="'+b[0]+'" data-id="'+r.id+'">'+b[1]+'</button>').join("")+'</div><p class="tiny muted">'+esc((r.history.at(-1)||{}).reason||"")+'</p></div>';}).join(""):'<p class="muted">No proposals yet. WasteZero looks at your traffic every hour.</p>');
+  return '<div class="card" style="margin:12px 0"><span class="tag '+s[1]+'">'+s[0]+'</span> <span class="tag grey">'+(r.match.tag?'feature: '+esc(r.match.tag):'all features')+'</span><h3 style="margin-top:8px">'+ruleTitle(r)+'</h3><p class="money">'+(r.estMonthlySavingsUsd!=null?'≈ '+usd(r.estMonthlySavingsUsd)+' / month':'')+'</p>'+proof+samples+'<div class="row">'+btn.map(b=>'<button class="btn sm '+b[2]+'" data-a="'+b[0]+'" data-id="'+r.id+'">'+b[1]+'</button>').join("")+'</div><p class="tiny muted">'+esc((r.history.at(-1)||{}).reason||"")+'</p></div>';}).join(""):'<p class="muted">No proposals yet. WasteZero looks at your traffic every hour.</p>')+(sc.candidates.length&&sc.embeddings?'<div class="card" style="margin-top:20px"><h3>Reuse answers to similar questions</h3><p class="small muted">For features where people ask the same thing in different words (support, FAQ, search). WasteZero first tests it on live traffic without changing any answer, and you approve it once reused answers match fresh ones.</p>'+table(sc.candidates,[["Feature",x=>esc(x.tag||"all")],["Model",x=>esc(x.model)],["Requests (30 days)",x=>x.requests.toLocaleString()],["Cost",x=>usd(x.costUsd)],["",x=>'<button class="btn sm alt" data-sem="'+esc(x.model)+'" data-tag="'+esc(x.tag||"")+'">Test it</button>']])+'</div>':'');
+ view.querySelectorAll("button[data-sem]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/rules/semantic",{method:"POST",body:JSON.stringify({model:b.dataset.sem,tag:b.dataset.tag||null})});tab("approvals")}catch(e){alert(e.message);b.disabled=false}});
  view.querySelectorAll("button[data-a]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/rules/"+b.dataset.id+"/"+b.dataset.a,{method:"POST"});tab("approvals")}catch(e){alert(e.message);b.disabled=false}});};
 R.profit=async()=>{const e=await api("/economics");
  view.innerHTML='<p class="muted small">Send <code>X-WasteZero-User</code> (your customer\\'s ID) and <code>X-WasteZero-Plan</code> (their plan) with each request, and set plan prices in settings. You\\'ll see which customers cost more in AI than they pay.</p>'+
